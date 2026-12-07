@@ -42,6 +42,7 @@ HomeBoard is a self-hosted, local-first family calendar and wall-display dashboa
   - Provides `AndroidKeystoreSecretEncryptor` (AES-256-GCM backed by Android Keystore) for encrypting private iCal URLs at rest.
   - Serves compiled React assets from `android/app/src/main/assets/web/` via `AndroidWebAssetProvider`.
   - Hosts `BootCompletedReceiver` for optional start-on-boot behavior and `FLAG_KEEP_SCREEN_ON` for wall display mode.
+  - Includes `WallDashboardActivity` (in-app fullscreen `WebView` pointing at `http://127.0.0.1:<port>/`) and `HomeBoardDreamService` (Android `DreamService` screensaver for Android TV and tablet idle display), sharing a single WebView cookie store.
 
 - **`server/` (`:server`)**: Pure JVM Kotlin module using Ktor (Netty engine).
   - Decoupled from Android APIs via `HomeBoardRepository`, `WebAssetProvider`, and `SecretEncryptor`.

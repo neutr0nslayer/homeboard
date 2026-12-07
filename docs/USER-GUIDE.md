@@ -98,6 +98,20 @@ For a dedicated wall tablet or TV browser that should only *display* the dashboa
 
 ## 8. Use the Wall Dashboard (Tablet & Android TV)
 
+### Directly on the Host Tablet or Android TV
+1. Start the embedded server in the **HomeBoard** Android app and tap **Open Wall Dashboard**.
+2. Pair this built-in fullscreen view once (recommended: use a **Display-Only** pairing code so the wall display is read-only).
+
+### Replace the Android TV Idle Slideshow (Screen Saver)
+Because the HomeBoard Screen Saver (`HomeBoardDreamService`) shares the same session as **Open Wall Dashboard**, pairing once above automatically signs in the screensaver:
+- **Android TV:** Go to **Settings -> Device Preferences -> Screen saver -> Screen saver** and select **HomeBoard**.
+- **Google TV:** Set it once via ADB:
+  ```bash
+  adb shell settings put secure screensaver_components com.homeboard.android/.dream.HomeBoardDreamService
+  ```
+- *Note:* This replaces the idle slideshow while the TV is awake; when the TV is powered completely off, no app can display on the screen.
+
+### From Any Browser
 1. Open the **Wall Display** tab in the web app.
 2. Click **Fullscreen** for a clean, distraction-free wall display showing:
    - Live 12h/24h clock and date

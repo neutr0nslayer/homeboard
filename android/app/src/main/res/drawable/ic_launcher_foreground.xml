@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle house roofline above calendar board -->
+    <path
+        android:pathData="M24,44 L54,22 L84,44"
+        android:strokeWidth="5"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Calendar board body -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M30,44 L78,44 C80.2,44 82,45.8 82,48 L82,78 C82,80.2 80.2,82 78,82 L30,82 C27.8,82 26,80.2 26,78 L26,48 C26,45.8 27.8,44 30,44 Z" />
+
+    <!-- Calendar header bar -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M30,44 L78,44 C80.2,44 82,45.8 82,48 L82,55 L26,55 L26,48 C26,45.8 27.8,44 30,44 Z" />
+
+    <!-- Calendar grid tiles (row 1) -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M33,60 h10 v7 h-10 z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M49,60 h10 v7 h-10 z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M65,60 h10 v7 h-10 z" />
+
+    <!-- Calendar grid tiles (row 2) -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M33,71 h10 v6 h-10 z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M49,71 h10 v6 h-10 z" />
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M65,71 h10 v6 h-10 z" />
+</vector>

@@ -1,6 +1,7 @@
 package com.homeboard.android
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -59,6 +60,7 @@ import com.homeboard.android.service.HomeBoardServerService
 import com.homeboard.android.service.ServerPreferences
 import com.homeboard.android.service.ServerState
 import com.homeboard.android.ui.QrCodeGenerator
+import com.homeboard.android.ui.WallDashboardActivity
 import com.homeboard.server.ServerConfig
 import com.homeboard.server.data.BrowserDeviceRecord
 import com.homeboard.server.service.GeneratedPairingCode
@@ -117,6 +119,9 @@ class MainActivity : ComponentActivity() {
                         onStopServer = {
                             HomeBoardServerService.stop(this)
                         },
+                        onOpenDashboard = {
+                            startActivity(Intent(this, WallDashboardActivity::class.java))
+                        },
                     )
                 }
             }
@@ -157,6 +162,7 @@ private fun HomeBoardHostScreen(
     onStartOnBootChanged: (Boolean) -> Unit,
     onStartServer: (Int) -> Unit,
     onStopServer: () -> Unit,
+    onOpenDashboard: () -> Unit,
 ) {
     var portInput by remember { mutableStateOf(initialPort.toString()) }
     var portError by remember { mutableStateOf<String?>(null) }
@@ -268,6 +274,19 @@ private fun HomeBoardHostScreen(
                             },
                             fontWeight = FontWeight.SemiBold,
                         )
+                    }
+
+                    if (state.isRunning) {
+                        OutlinedButton(
+                            onClick = onOpenDashboard,
+                            modifier = Modifier.height(56.dp),
+                        ) {
+                            Text(
+                                text = "Open Wall Dashboard",
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF38BDF8),
+                            )
+                        }
                     }
                 }
 
