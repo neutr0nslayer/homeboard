@@ -105,6 +105,7 @@ For signed release APK instructions and ADB installation steps, see [docs/BUILD-
 
 ## Documentation
 
+- [User Guide](docs/USER-GUIDE.md) — Step-by-step setup, pairing, calendars, iCal imports, wall display, and troubleshooting
 - [Architecture](docs/ARCHITECTURE.md) — Module layout, SQLite schema v5 migrations, and data flow
 - [Security Model](docs/SECURITY.md) — Auth, RBAC, CSRF, iCal SSRF/encryption, backups, and LAN vs. remote access
 - [API Reference](docs/API.md) — REST `/api/v1/*` and WebSocket `/ws` endpoints
