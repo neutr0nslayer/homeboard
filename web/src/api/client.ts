@@ -93,6 +93,32 @@ export interface AuditLogDto {
   createdAtEpochMs: number;
 }
 
+export interface ExternalCalendarDto {
+  id: string;
+  name: string;
+  configured: boolean;
+  color: string;
+  targetCalendarId?: string | null;
+  syncIntervalMinutes: number;
+  allowInsecureHttp: boolean;
+  lastSyncAtEpochMs?: number | null;
+  lastSyncStatus: string;
+  lastError?: string | null;
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface SyncRunDto {
+  id: string;
+  feedId: string;
+  startedAtEpochMs: number;
+  finishedAtEpochMs: number;
+  status: string;
+  eventsUpserted: number;
+  eventsRemoved: number;
+  errorMessage?: string | null;
+}
+
 export interface DeviceDto {
   id: string;
   name: string;
@@ -393,4 +419,31 @@ export const api = {
 
   listAuditLogs: (limit = 50) =>
     request<{ logs: AuditLogDto[] }>(`/api/v1/audit-log?limit=${limit}`),
+
+  // Milestone 5: External iCal Feeds
+  listExternalCalendars: () =>
+    request<{ feeds: ExternalCalendarDto[] }>('/api/v1/external-calendars'),
+
+  createExternalCalendar: (payload: {
+    name: string;
+    feedUrl: string;
+    color?: string;
+    targetCalendarId?: string | null;
+    syncIntervalMinutes?: number;
+    allowInsecureHttp?: boolean;
+  }) =>
+    request<ExternalCalendarDto>('/api/v1/external-calendars', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteExternalCalendar: (feedId: string) =>
+    request<{ ok: boolean }>(`/api/v1/external-calendars/${encodeURIComponent(feedId)}`, {
+      method: 'DELETE',
+    }),
+
+  syncExternalCalendar: (feedId: string) =>
+    request<SyncRunDto>(`/api/v1/external-calendars/${encodeURIComponent(feedId)}/sync`, {
+      method: 'POST',
+    }),
 };

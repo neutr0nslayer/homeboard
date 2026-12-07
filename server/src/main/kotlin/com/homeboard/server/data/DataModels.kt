@@ -142,3 +142,52 @@ data class EventRecord(
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
 )
+
+data class ExternalCalendarRecord(
+    val id: String,
+    val familyId: String,
+    val name: String,
+    val encryptedUrl: String,
+    val color: String,
+    val targetCalendarId: String? = null,
+    val syncIntervalMinutes: Int = 30,
+    val allowInsecureHttp: Boolean = false,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val lastSyncAtEpochMs: Long? = null,
+    val lastSyncStatus: String = "NEVER",
+    val lastError: String? = null,
+    val createdByMemberId: String?,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+data class ExternalCalendarEventRecord(
+    val id: String,
+    val feedId: String,
+    val uid: String,
+    val recurrenceId: String = "",
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startAtEpochMs: Long,
+    val endAtEpochMs: Long,
+    val allDay: Boolean = false,
+    val timezone: String = "UTC",
+    val recurrenceRule: String? = null,
+    val excludedOccurrenceStarts: List<Long> = emptyList(),
+    val status: String = "CONFIRMED",
+    val isTombstoned: Boolean = false,
+    val updatedAtEpochMs: Long,
+)
+
+data class SyncRunRecord(
+    val id: String,
+    val feedId: String,
+    val startedAtEpochMs: Long,
+    val finishedAtEpochMs: Long,
+    val status: String,
+    val eventsUpserted: Int = 0,
+    val eventsRemoved: Int = 0,
+    val errorMessage: String? = null,
+)

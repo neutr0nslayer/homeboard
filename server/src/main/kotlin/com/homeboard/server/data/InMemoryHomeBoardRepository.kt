@@ -12,6 +12,9 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     private val calendars = LinkedHashMap<String, CalendarRecord>()
     private val calendarShares = LinkedHashMap<Pair<String, String>, CalendarShareRecord>()
     private val events = LinkedHashMap<String, EventRecord>()
+    private val externalCalendars = LinkedHashMap<String, ExternalCalendarRecord>()
+    private val externalEvents = LinkedHashMap<Triple<String, String, String>, ExternalCalendarEventRecord>()
+    private val syncRuns = mutableListOf<SyncRunRecord>()
     private val auditLogs = mutableListOf<AuditLogRecord>()
 
     override fun getFamily(): FamilyRecord? = synchronized(lock) { family }
@@ -267,6 +270,80 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
             updatedAtEpochMs = nowEpochMs,
         )
         true
+    }
+
+    override fun createExternalCalendar(feed: ExternalCalendarRecord) = synchronized(lock) {
+        externalCalendars[feed.id] = feed
+    }
+
+    override fun findExternalCalendarById(feedId: String): ExternalCalendarRecord? = synchronized(lock) {
+        externalCalendars[feedId]
+    }
+
+    override fun listExternalCalendars(familyId: String): List<ExternalCalendarRecord> = synchronized(lock) {
+        externalCalendars.values
+            .filter { it.familyId == familyId }
+            .sortedBy { it.createdAtEpochMs }
+    }
+
+    override fun updateExternalCalendar(feed: ExternalCalendarRecord): ExternalCalendarRecord? = synchronized(lock) {
+        if (feed.id !in externalCalendars) return null
+        externalCalendars[feed.id] = feed
+        feed
+    }
+
+    override fun deleteExternalCalendar(feedId: String): Boolean = synchronized(lock) {
+        val removed = externalCalendars.remove(feedId) ?: return false
+        externalEvents.entries.removeIf { it.key.first == removed.id }
+        syncRuns.removeIf { it.feedId == removed.id }
+        true
+    }
+
+    override fun listExternalCalendarEvents(feedIds: Set<String>): List<ExternalCalendarEventRecord> = synchronized(lock) {
+        if (feedIds.isEmpty()) return emptyList()
+        externalEvents.values
+            .filter { it.feedId in feedIds && !it.isTombstoned && it.status != "CANCELLED" }
+            .sortedBy { it.startAtEpochMs }
+    }
+
+    override fun listAllExternalCalendarEventsForFeed(feedId: String): List<ExternalCalendarEventRecord> = synchronized(lock) {
+        externalEvents.values.filter { it.feedId == feedId }
+    }
+
+    override fun upsertExternalCalendarEvent(event: ExternalCalendarEventRecord) = synchronized(lock) {
+        val key = Triple(event.feedId, event.uid, event.recurrenceId)
+        val existing = externalEvents[key]
+        // Preserve existing ID for deduplication; if already tombstoned locally and still cancelled, keep tombstoned
+        val toStore = if (existing != null) event.copy(id = existing.id) else event
+        externalEvents[key] = toStore
+    }
+
+    override fun tombstoneMissingExternalEvents(
+        feedId: String,
+        activeKeys: Set<Pair<String, String>>,
+        nowEpochMs: Long,
+    ): Int = synchronized(lock) {
+        var count = 0
+        externalEvents.entries.forEach { (key, ev) ->
+            if (key.first == feedId && !ev.isTombstoned && (ev.uid to ev.recurrenceId) !in activeKeys) {
+                externalEvents[key] = ev.copy(isTombstoned = true, updatedAtEpochMs = nowEpochMs)
+                count++
+            }
+        }
+        count
+    }
+
+    override fun recordSyncRun(run: SyncRunRecord) {
+        synchronized(lock) {
+            syncRuns.add(run)
+        }
+    }
+
+    override fun listSyncRuns(feedId: String, limit: Int): List<SyncRunRecord> = synchronized(lock) {
+        syncRuns
+            .filter { it.feedId == feedId }
+            .sortedByDescending { it.startedAtEpochMs }
+            .take(limit.coerceIn(1, 50))
     }
 
     override fun createDevice(device: BrowserDeviceRecord) = synchronized(lock) {

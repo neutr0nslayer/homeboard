@@ -7,6 +7,7 @@ import {
   CalendarShareDto,
   CreateInvitationResponse,
   DeviceDto,
+  ExternalCalendarDto,
   InvitationDto,
   MemberDto,
   PairingCodeResponse,
@@ -35,6 +36,10 @@ export function App() {
   const [members, setMembers] = useState<MemberDto[]>([]);
   const [invitations, setInvitations] = useState<InvitationDto[]>([]);
   const [calendars, setCalendars] = useState<CalendarDto[]>([]);
+  const [externalFeeds, setExternalFeeds] = useState<ExternalCalendarDto[]>([]);
+  const [feedName, setFeedName] = useState('');
+  const [feedUrl, setFeedUrl] = useState('');
+  const [feedColor, setFeedColor] = useState('#10b981');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -84,14 +89,16 @@ export function App() {
   async function loadAuthenticatedData(me: AuthSession) {
     setEditFamilyName(me.family.name);
     setEditFamilyTz(me.family.timezone);
-    const [devRes, memRes, calRes] = await Promise.all([
+    const [devRes, memRes, calRes, feedRes] = await Promise.all([
       api.listDevices(),
       api.listMembers(),
       api.listCalendars(),
+      api.listExternalCalendars(),
     ]);
     setDevices(devRes.devices);
     setMembers(memRes.members);
     setCalendars(calRes.calendars);
+    setExternalFeeds(feedRes.feeds);
     if (me.member.role === 'OWNER' || me.member.role === 'ADMIN') {
       const invRes = await api.listInvitations();
       setInvitations(invRes.invitations);
@@ -383,6 +390,62 @@ export function App() {
       setNotice('Calendar share removed.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to remove share.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateFeed(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createExternalCalendar({
+        name: feedName,
+        feedUrl,
+        color: feedColor,
+      });
+      setFeedName('');
+      setFeedUrl('');
+      const res = await api.listExternalCalendars();
+      setExternalFeeds(res.feeds);
+      setNotice('Private iCal feed saved. The URL is encrypted on the host and will not be shown again.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to add external feed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncFeed(feedId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const run = await api.syncExternalCalendar(feedId);
+      const res = await api.listExternalCalendars();
+      setExternalFeeds(res.feeds);
+      if (run.status === 'ERROR') {
+        setError(run.errorMessage ?? 'Feed sync failed.');
+      } else {
+        setNotice(`Feed synced (${run.status}: ${run.eventsUpserted} upserted, ${run.eventsRemoved} removed).`);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to sync feed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteFeed(feedId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteExternalCalendar(feedId);
+      const res = await api.listExternalCalendars();
+      setExternalFeeds(res.feeds);
+      setNotice('External feed removed.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to remove feed.');
     } finally {
       setBusy(false);
     }
@@ -979,6 +1042,107 @@ export function App() {
                   )}
                 </section>
               )}
+
+              <section className="card">
+                <h2>External Private iCal Feeds (Read-Only)</h2>
+                <p className="muted">
+                  Import Google Calendar or other private ICS feeds without OAuth. Feed URLs are encrypted on the host and never shown again after saving. Note that external provider refresh timing (such as Google Calendar) is controlled partly by the provider and may not be immediate.
+                </p>
+                {isOwnerOrAdmin && (
+                  <form className="form" onSubmit={handleCreateFeed} style={{ marginBottom: '1rem' }}>
+                    <div className="row">
+                      <div className="field" style={{ flex: 1 }}>
+                        <label htmlFor="feedName">Feed Name</label>
+                        <input
+                          id="feedName"
+                          className="input"
+                          value={feedName}
+                          onChange={(e) => setFeedName(e.target.value)}
+                          placeholder="e.g. Google Personal (Read-Only)"
+                          required
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="feedColor">Color</label>
+                        <input
+                          id="feedColor"
+                          type="color"
+                          className="input"
+                          style={{ width: '64px', padding: '0.2rem' }}
+                          value={feedColor}
+                          onChange={(e) => setFeedColor(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="feedUrl">Private iCal / ICS URL (HTTPS)</label>
+                      <input
+                        id="feedUrl"
+                        type="url"
+                        className="input"
+                        value={feedUrl}
+                        onChange={(e) => setFeedUrl(e.target.value)}
+                        placeholder="https://calendar.google.com/calendar/ical/..."
+                        required
+                      />
+                    </div>
+                    <div>
+                      <button className="btn" type="submit" disabled={busy}>
+                        Add Private iCal Feed
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {externalFeeds.length === 0 ? (
+                  <p className="muted">No external iCal feeds configured.</p>
+                ) : (
+                  externalFeeds.map((feed) => (
+                    <div key={feed.id} className="device-item">
+                      <div>
+                        <div className="row">
+                          <span
+                            style={{
+                              width: '12px',
+                              height: '12px',
+                              borderRadius: '999px',
+                              backgroundColor: feed.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                          <strong>{feed.name}</strong>
+                          <span className="badge">{feed.lastSyncStatus}</span>
+                        </div>
+                        <div className="muted">
+                          URL configured (redacted) · Sync every {feed.syncIntervalMinutes} min
+                          {feed.lastSyncAtEpochMs
+                            ? ` · Last sync: ${new Date(feed.lastSyncAtEpochMs).toLocaleString()}`
+                            : ''}
+                        </div>
+                        {feed.lastError && <div className="error">{feed.lastError}</div>}
+                      </div>
+                      {isOwnerOrAdmin && (
+                        <div className="row">
+                          <button
+                            className="btn btn-secondary"
+                            onClick={() => handleSyncFeed(feed.id)}
+                            disabled={busy}
+                          >
+                            Sync Now
+                          </button>
+                          <button
+                            className="btn btn-danger"
+                            onClick={() => handleDeleteFeed(feed.id)}
+                            disabled={busy}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </section>
             </>
           )}
 

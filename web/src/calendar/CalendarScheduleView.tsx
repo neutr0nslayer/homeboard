@@ -139,7 +139,10 @@ export function CalendarScheduleView({
   }, [calendars]);
 
   const filteredEvents = useMemo(
-    () => events.filter((ev) => visibleCalendarIds.has(ev.calendarId)),
+    () =>
+      events.filter(
+        (ev) => ev.calendarId.startsWith('external:') || visibleCalendarIds.has(ev.calendarId),
+      ),
     [events, visibleCalendarIds],
   );
 
@@ -378,7 +381,13 @@ export function CalendarScheduleView({
             }}
           >
             <div className="header" style={{ marginBottom: '0.75rem' }}>
-              <h3>{editingEvent ? `Edit Event (v${editingEvent.version})` : 'Create Event'}</h3>
+              <h3>
+                {editingEvent
+                  ? editingEvent.sourceType === 'ICAL'
+                    ? 'Imported Event (Read-Only)'
+                    : `Edit Event (v${editingEvent.version})`
+                  : 'Create Event'}
+              </h3>
               <button
                 className="btn btn-secondary"
                 onClick={() => {
@@ -617,6 +626,7 @@ export function CalendarScheduleView({
                           }}
                         />
                         <strong>{ev.title}</strong>
+                        {ev.sourceType === 'ICAL' && <span className="badge">Read-only iCal</span>}
                         {ev.isRecurringInstance && <span className="badge">Recurring</span>}
                         {cal && <span className="muted">· {cal.name}</span>}
                       </div>

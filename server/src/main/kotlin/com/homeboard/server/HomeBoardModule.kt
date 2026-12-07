@@ -3,11 +3,13 @@ package com.homeboard.server
 import com.homeboard.server.data.AuditLogRecord
 import com.homeboard.server.data.BrowserDeviceRecord
 import com.homeboard.server.data.EventRecord
+import com.homeboard.server.data.ExternalCalendarRecord
 import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InMemoryHomeBoardRepository
 import com.homeboard.server.data.InvitationRecord
 import com.homeboard.server.data.MemberRecord
 import com.homeboard.server.data.MemberRole
+import com.homeboard.server.data.SyncRunRecord
 import com.homeboard.server.realtime.RealtimeHub
 import com.homeboard.server.service.AuthContext
 import com.homeboard.server.service.AuthService
@@ -15,6 +17,7 @@ import com.homeboard.server.service.CalendarShareDetail
 import com.homeboard.server.service.CalendarWithPermissions
 import com.homeboard.server.service.EventService
 import com.homeboard.server.service.ExpandedEventOccurrence
+import com.homeboard.server.service.ExternalCalendarService
 import com.homeboard.server.service.FamilyCalendarService
 import com.homeboard.server.service.IssuedSession
 import com.homeboard.server.service.ServiceResult
@@ -68,6 +71,7 @@ fun Application.homeBoardModule(
     authService: AuthService = AuthService(repository),
     familyCalendarService: FamilyCalendarService = FamilyCalendarService(repository, authService),
     eventService: EventService = EventService(repository, familyCalendarService),
+    externalCalendarService: ExternalCalendarService = ExternalCalendarService(repository),
     realtimeHub: RealtimeHub = RealtimeHub(),
     webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
 ) {
@@ -641,6 +645,91 @@ fun Application.homeBoardModule(
                 val logs = eventService.listAuditLogs(auth, limit).map { it.toDto() }
                 call.respond(AuditLogsListResponse(logs = logs))
             }
+
+            // External iCal feeds (Milestone 5)
+            get("/external-calendars") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val feeds = externalCalendarService.listFeeds(auth).map { it.toDto() }
+                call.respond(ExternalCalendarsListResponse(feeds = feeds))
+            }
+
+            post("/external-calendars") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val req = call.receive<CreateExternalCalendarRequest>()
+                when (
+                    val result = externalCalendarService.createFeed(
+                        context = auth,
+                        name = req.name,
+                        feedUrl = req.feedUrl,
+                        color = req.color,
+                        targetCalendarId = req.targetCalendarId,
+                        syncIntervalMinutes = req.syncIntervalMinutes,
+                        allowInsecureHttp = req.allowInsecureHttp,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(HttpStatusCode.Created, result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/external-calendars/{feedId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val feedId = call.parameters["feedId"].orEmpty()
+                val req = call.receive<UpdateExternalCalendarRequest>()
+                when (
+                    val result = externalCalendarService.updateFeed(
+                        context = auth,
+                        feedId = feedId,
+                        name = req.name,
+                        feedUrl = req.feedUrl,
+                        color = req.color,
+                        targetCalendarId = req.targetCalendarId,
+                        syncIntervalMinutes = req.syncIntervalMinutes,
+                        allowInsecureHttp = req.allowInsecureHttp,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/external-calendars/{feedId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val feedId = call.parameters["feedId"].orEmpty()
+                when (val result = externalCalendarService.deleteFeed(auth, feedId)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "sync.completed")
+                        call.respond(OkResponse(ok = true))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/external-calendars/{feedId}/sync") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val feedId = call.parameters["feedId"].orEmpty()
+                when (val result = externalCalendarService.syncFeed(auth, feedId)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "sync.completed")
+                        call.respond(result.value.toDto())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/external-calendars/{feedId}/status") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val feedId = call.parameters["feedId"].orEmpty()
+                when (val result = externalCalendarService.getFeedStatus(auth, feedId)) {
+                    is ServiceResult.Ok -> call.respond(
+                        ExternalCalendarStatusResponse(
+                            feed = result.value.feed.toDto(),
+                            recentRuns = result.value.recentRuns.map { it.toDto() },
+                        ),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
         }
 
         // Authenticated WebSocket live updates (Milestone 4)
@@ -905,6 +994,32 @@ private fun AuditLogRecord.toDto(): AuditLogDto = AuditLogDto(
     action = action,
     details = details,
     createdAtEpochMs = createdAtEpochMs,
+)
+
+private fun ExternalCalendarRecord.toDto(): ExternalCalendarDto = ExternalCalendarDto(
+    id = id,
+    name = name,
+    configured = true,
+    color = color,
+    targetCalendarId = targetCalendarId,
+    syncIntervalMinutes = syncIntervalMinutes,
+    allowInsecureHttp = allowInsecureHttp,
+    lastSyncAtEpochMs = lastSyncAtEpochMs,
+    lastSyncStatus = lastSyncStatus,
+    lastError = lastError,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
+)
+
+private fun SyncRunRecord.toDto(): SyncRunDto = SyncRunDto(
+    id = id,
+    feedId = feedId,
+    startedAtEpochMs = startedAtEpochMs,
+    finishedAtEpochMs = finishedAtEpochMs,
+    status = status,
+    eventsUpserted = eventsUpserted,
+    eventsRemoved = eventsRemoved,
+    errorMessage = errorMessage,
 )
 
 private fun BrowserDeviceRecord.toDto(currentDeviceId: String): DeviceDto = DeviceDto(

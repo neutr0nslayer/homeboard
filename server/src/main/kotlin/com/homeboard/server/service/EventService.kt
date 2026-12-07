@@ -30,12 +30,54 @@ class EventService(
         } else {
             accessibleCalendars
         }
-        if (targetCalendarIds.isEmpty()) return ServiceResult.Ok(emptyList())
+        val rawEvents = if (targetCalendarIds.isEmpty()) {
+            emptyList()
+        } else {
+            repository.listEventsForCalendars(targetCalendarIds)
+        }
+        val nativeExpanded = rawEvents.flatMap { RecurrenceExpander.expand(it, fromEpochMs, toEpochMs) }
 
-        val rawEvents = repository.listEventsForCalendars(targetCalendarIds)
-        val expanded = rawEvents
-            .flatMap { RecurrenceExpander.expand(it, fromEpochMs, toEpochMs) }
-            .sortedBy { it.occurrenceStartEpochMs }
+        // Include read-only imported external calendar events
+        val feeds = repository.listExternalCalendars(context.family.id).filter { feed ->
+            val targetCal = feed.targetCalendarId
+            if (!calendarIdFilter.isNullOrBlank()) {
+                targetCal == calendarIdFilter
+            } else {
+                targetCal == null || targetCal in accessibleCalendars
+            }
+        }
+        val feedById = feeds.associateBy { it.id }
+        val extExpanded = if (feeds.isNotEmpty()) {
+            repository.listExternalCalendarEvents(feedById.keys).flatMap { ext ->
+                val feed = feedById[ext.feedId] ?: return@flatMap emptyList()
+                val synthetic = EventRecord(
+                    id = ext.id,
+                    calendarId = feed.targetCalendarId ?: "external:${feed.id}",
+                    title = ext.title,
+                    description = ext.description,
+                    location = ext.location,
+                    startAtEpochMs = ext.startAtEpochMs,
+                    endAtEpochMs = ext.endAtEpochMs,
+                    allDay = ext.allDay,
+                    timezone = ext.timezone,
+                    colorOverride = feed.color,
+                    recurrenceRule = ext.recurrenceRule,
+                    excludedOccurrenceStarts = ext.excludedOccurrenceStarts,
+                    sourceType = "ICAL",
+                    creatorMemberId = feed.createdByMemberId ?: "",
+                    lastEditorMemberId = feed.createdByMemberId ?: "",
+                    version = 1,
+                    isDeleted = false,
+                    createdAtEpochMs = ext.updatedAtEpochMs,
+                    updatedAtEpochMs = ext.updatedAtEpochMs,
+                )
+                RecurrenceExpander.expand(synthetic, fromEpochMs, toEpochMs)
+            }
+        } else {
+            emptyList()
+        }
+
+        val expanded = (nativeExpanded + extExpanded).sortedBy { it.occurrenceStartEpochMs }
         return ServiceResult.Ok(expanded)
     }
 

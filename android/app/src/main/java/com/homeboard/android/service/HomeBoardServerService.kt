@@ -16,6 +16,7 @@ import com.homeboard.android.BuildConfig
 import com.homeboard.android.MainActivity
 import com.homeboard.android.data.AndroidSqliteHomeBoardRepository
 import com.homeboard.android.network.NetworkAddressResolver
+import com.homeboard.android.security.AndroidKeystoreSecretEncryptor
 import com.homeboard.android.web.AndroidWebAssetProvider
 import com.homeboard.server.HomeBoardServer
 import com.homeboard.server.ServerConfig
@@ -93,6 +94,7 @@ class HomeBoardServerService : Service() {
                     config = config,
                     repository = repository,
                     webAssetProvider = webAssets,
+                    secretEncryptor = AndroidKeystoreSecretEncryptor(),
                 )
                 newServer.start()
                 server = newServer
