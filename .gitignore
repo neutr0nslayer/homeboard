@@ -13,6 +13,9 @@ android/local.properties
 *.salive
 *.hprof
 key.properties
+android/app/release/
+android/app/debug/
+**/output-metadata.json
 
 # Local databases / logs
 *.db
