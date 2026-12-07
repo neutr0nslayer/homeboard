@@ -22,8 +22,22 @@ class ServerPreferences(context: Context) {
         prefs.edit().putInt(KEY_PORT, port).apply()
     }
 
+    fun getKeepScreenOn(): Boolean = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply()
+    }
+
+    fun getStartOnBoot(): Boolean = prefs.getBoolean(KEY_START_ON_BOOT, false)
+
+    fun setStartOnBoot(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_START_ON_BOOT, enabled).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "homeboard_server_prefs"
         private const val KEY_PORT = "server_port"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_START_ON_BOOT = "start_on_boot"
     }
 }

@@ -1,34 +1,79 @@
-# Build and Install Guide
+# Build and Installation Guide
+
+This guide documents the exact, verified commands used to build, test, and install HomeBoard.
 
 ## Prerequisites
 
-- **Android Studio** with Android SDK Platform 35 (`compileSdk = 35`, `minSdk = 26`).
-- **JDK 17 or JDK 21** for running Gradle 8.13 (note: Gradle 8.13 does not support JDK 25).
-- **Node.js LTS & npm** (used starting in Milestone 2 for building the React web client).
+- **JDK 21** (required for Gradle 8.13 and Android Gradle Plugin; JDK 25 is not supported by Gradle 8.13).
+- **Android SDK** (compileSdk 35, minSdk 26) — installed via Android Studio or command-line tools.
+- **Node.js LTS (v20+) and npm** — build-time dependency only for compiling the React SPA.
+- **ADB** (Android Debug Bridge) — for installing APKs onto a tablet or Android TV.
 
-## Building and Testing (Milestone 1)
+## 1. Build the React Web UI and Copy into Android Assets
 
-From `android/`:
+From the repository root:
 
-### Windows (PowerShell)
+**Windows (PowerShell):**
 ```powershell
-# Point JAVA_HOME to JDK 17 or JDK 21 if your default Java is different
-$env:JAVA_HOME = "$env:USERPROFILE\.jdks\jbr-21.0.11"
+Set-Location web
+npm install
+npm run build
+Set-Location ..
+Remove-Item -Recurse -Force android\app\src\main\assets\web\* -ErrorAction SilentlyContinue
+Copy-Item -Recurse -Force web\dist\* android\app\src\main\assets\web\
+```
 
+**macOS / Linux:**
+```bash
+./scripts/build-web.sh
+./scripts/copy-web-to-android.sh
+```
+
+## 2. Run Server Tests & Build the Debug APK
+
+Set `JAVA_HOME` to JDK 21 if your system default is a different JDK:
+
+**Windows (PowerShell):**
+```powershell
+$env:JAVA_HOME = "C:\Path\To\jdk-21"
+Set-Location android
+.\gradlew.bat :server:test :app:assembleDebug
+```
+
+**macOS / Linux:**
+```bash
 cd android
-.\gradlew.bat :server:test
-.\gradlew.bat :app:assembleDebug
+./gradlew :server:test :app:assembleDebug
 ```
 
 The debug APK is generated at:
 `android/app/build/outputs/apk/debug/app-debug.apk`
 
-## Installing on a Tablet or Android TV
+## 3. Install on an Android Tablet or Android TV
 
-1. Enable **Developer options** and **USB debugging** (or Wireless debugging) on the device.
-2. Install via ADB:
-   ```powershell
-   adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```powershell
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+## 4. Building a Signed Release APK
+
+Never commit signing keystores or passwords to source control.
+
+1. Generate a keystore (one-time):
+   ```bash
+   keytool -genkey -v -keystore homeboard-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias homeboard
    ```
-3. Launch **HomeBoard**, choose a port (default `8080`), and tap **Start Server**.
-4. From another device on the same LAN, open `http://<displayed-ip>:8080/api/v1/health`.
+2. Configure signing credentials via local Gradle properties (outside git) or Android Studio's **Build -> Generate Signed Bundle / APK** wizard.
+3. Run:
+   ```powershell
+   .\gradlew.bat :app:assembleRelease
+   ```
+4. Verify the signed APK is located at `android/app/build/outputs/apk/release/app-release.apk`.
+
+## 5. First-Run Setup Walkthrough
+
+1. Open **HomeBoard** on your Android tablet or TV.
+2. Choose a port (default `8080`) and tap **Start Server**.
+3. Open one of the displayed LAN URLs (e.g., `http://192.168.1.50:8080`) from another browser on the same Wi-Fi network.
+4. Complete the first-run **Owner** setup form.
+5. Pair additional browsers or read-only wall displays using 6-digit pairing codes or QR codes.

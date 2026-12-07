@@ -378,6 +378,88 @@ data class ExternalCalendarStatusResponse(
     val recentRuns: List<SyncRunDto>,
 )
 
+// --- Milestone 7: Backup & Restore (no secrets exported) ---
+
+@Serializable
+data class BackupFamilyDto(
+    val name: String,
+    val timezone: String,
+)
+
+@Serializable
+data class BackupCalendarDto(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val color: String,
+    val timezone: String = "UTC",
+)
+
+@Serializable
+data class BackupEventDto(
+    val id: String,
+    val calendarId: String,
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startAtEpochMs: Long,
+    val endAtEpochMs: Long,
+    val allDay: Boolean = false,
+    val timezone: String = "UTC",
+    val recurrenceRule: String? = null,
+)
+
+@Serializable
+data class BackupTaskDto(
+    val id: String,
+    val title: String,
+    val completed: Boolean = false,
+    val dueDate: String? = null,
+    val assignedMemberId: String? = null,
+)
+
+@Serializable
+data class BackupNoteDto(
+    val id: String,
+    val title: String,
+    val content: String,
+    val pinned: Boolean = false,
+    val color: String = "#1e293b",
+)
+
+@Serializable
+data class BackupExternalCalendarMetaDto(
+    val name: String,
+    val color: String,
+    val syncIntervalMinutes: Int,
+    val allowInsecureHttp: Boolean,
+    val urlRedacted: Boolean = true,
+)
+
+@Serializable
+data class BackupPayloadDto(
+    val schemaVersion: Int = 1,
+    val exportedAtEpochMs: Long,
+    val family: BackupFamilyDto,
+    val calendars: List<BackupCalendarDto> = emptyList(),
+    val events: List<BackupEventDto> = emptyList(),
+    val tasks: List<BackupTaskDto> = emptyList(),
+    val notes: List<BackupNoteDto> = emptyList(),
+    val settings: AppSettingsDto? = null,
+    val externalCalendarsMeta: List<BackupExternalCalendarMetaDto> = emptyList(),
+    val secretsExcludedNote: String = "Password hashes, active sessions, pairing codes, invitations, and private iCal URLs are intentionally excluded from backups.",
+)
+
+@Serializable
+data class BackupRestoreResultDto(
+    val calendarsRestored: Int,
+    val eventsRestored: Int,
+    val tasksRestored: Int,
+    val notesRestored: Int,
+    val settingsRestored: Boolean,
+    val secretsNotRestoredNote: String = "Credentials, sessions, and private iCal feed URLs are not included in backups and must be reconfigured if restoring onto a fresh device.",
+)
+
 @Serializable
 data class TaskDto(
     val id: String,
