@@ -1,15 +1,20 @@
 package com.homeboard.server
 
+import com.homeboard.server.data.AuditLogRecord
 import com.homeboard.server.data.BrowserDeviceRecord
+import com.homeboard.server.data.EventRecord
 import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InMemoryHomeBoardRepository
 import com.homeboard.server.data.InvitationRecord
 import com.homeboard.server.data.MemberRecord
 import com.homeboard.server.data.MemberRole
+import com.homeboard.server.realtime.RealtimeHub
 import com.homeboard.server.service.AuthContext
 import com.homeboard.server.service.AuthService
 import com.homeboard.server.service.CalendarShareDetail
 import com.homeboard.server.service.CalendarWithPermissions
+import com.homeboard.server.service.EventService
+import com.homeboard.server.service.ExpandedEventOccurrence
 import com.homeboard.server.service.FamilyCalendarService
 import com.homeboard.server.service.IssuedSession
 import com.homeboard.server.service.ServiceResult
@@ -43,8 +48,15 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
 import kotlinx.serialization.json.Json
 import java.net.URI
+import kotlin.time.Duration.Companion.seconds
 
 private const val SESSION_COOKIE_NAME = "homeboard_session"
 private const val CSRF_HEADER_NAME = "X-CSRF-Token"
@@ -55,8 +67,16 @@ fun Application.homeBoardModule(
     repository: HomeBoardRepository = InMemoryHomeBoardRepository(),
     authService: AuthService = AuthService(repository),
     familyCalendarService: FamilyCalendarService = FamilyCalendarService(repository, authService),
+    eventService: EventService = EventService(repository, familyCalendarService),
+    realtimeHub: RealtimeHub = RealtimeHub(),
     webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
 ) {
+    install(WebSockets) {
+        pingPeriod = 20.seconds
+        timeout = 30.seconds
+        maxFrameSize = 64 * 1024L
+        masking = false
+    }
     install(DefaultHeaders) {
         header("X-Content-Type-Options", "nosniff")
         header("X-Frame-Options", "DENY")
@@ -482,9 +502,179 @@ fun Application.homeBoardModule(
                 val calendarId = call.parameters["calendarId"].orEmpty()
                 val memberId = call.parameters["memberId"].orEmpty()
                 when (val result = familyCalendarService.deleteCalendarShare(auth, calendarId, memberId)) {
-                    is ServiceResult.Ok -> call.respond(OkResponse(ok = true))
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "calendar.updated")
+                        call.respond(OkResponse(ok = true))
+                    }
                     is ServiceResult.Error -> call.respondServiceError(result)
                 }
+            }
+
+            // Events (Milestone 4)
+            get("/events") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val from = call.request.queryParameters["from"]?.toLongOrNull()
+                val to = call.request.queryParameters["to"]?.toLongOrNull()
+                if (from == null || to == null) {
+                    call.respondApiError(
+                        HttpStatusCode.BadRequest,
+                        "VALIDATION_ERROR",
+                        "Query parameters 'from' and 'to' (epoch milliseconds) are required.",
+                    )
+                    return@get
+                }
+                val calendarId = call.request.queryParameters["calendarId"]
+                when (val result = eventService.listEvents(auth, from, to, calendarId)) {
+                    is ServiceResult.Ok -> call.respond(EventsListResponse(events = result.value.map { it.toDto() }))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/calendars/{calendarId}/events") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                val req = call.receive<CreateEventRequest>()
+                when (
+                    val result = eventService.createEvent(
+                        context = auth,
+                        calendarId = calendarId,
+                        title = req.title,
+                        description = req.description,
+                        location = req.location,
+                        startAtEpochMs = req.startAtEpochMs,
+                        endAtEpochMs = req.endAtEpochMs,
+                        allDay = req.allDay,
+                        timezone = req.timezone,
+                        colorOverride = req.colorOverride,
+                        recurrenceRule = req.recurrenceRule,
+                        attendeeMemberIds = req.attendeeMemberIds,
+                        reminderMinutes = req.reminderMinutes,
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastCalendarEvent(
+                            familyId = auth.family.id,
+                            calendarId = result.value.calendarId,
+                            type = "event.created",
+                            eventId = result.value.id,
+                            repository = repository,
+                            familyCalendarService = familyCalendarService,
+                        )
+                        call.respond(HttpStatusCode.Created, result.value.toDto())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/events/{eventId}") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val eventId = call.parameters["eventId"].orEmpty()
+                when (val result = eventService.getEvent(auth, eventId)) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/events/{eventId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val eventId = call.parameters["eventId"].orEmpty()
+                val req = call.receive<UpdateEventRequest>()
+                when (
+                    val result = eventService.updateEvent(
+                        context = auth,
+                        eventId = eventId,
+                        expectedVersion = req.expectedVersion,
+                        title = req.title,
+                        description = req.description,
+                        location = req.location,
+                        startAtEpochMs = req.startAtEpochMs,
+                        endAtEpochMs = req.endAtEpochMs,
+                        allDay = req.allDay,
+                        timezone = req.timezone,
+                        colorOverride = req.colorOverride,
+                        recurrenceRule = req.recurrenceRule,
+                        attendeeMemberIds = req.attendeeMemberIds,
+                        reminderMinutes = req.reminderMinutes,
+                        scope = req.scope,
+                        occurrenceStartEpochMs = req.occurrenceStartEpochMs,
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastCalendarEvent(
+                            familyId = auth.family.id,
+                            calendarId = result.value.calendarId,
+                            type = "event.updated",
+                            eventId = result.value.id,
+                            repository = repository,
+                            familyCalendarService = familyCalendarService,
+                        )
+                        call.respond(result.value.toDto())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/events/{eventId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val eventId = call.parameters["eventId"].orEmpty()
+                val scope = call.request.queryParameters["scope"] ?: "SERIES"
+                val occurrenceStart = call.request.queryParameters["occurrenceStart"]?.toLongOrNull()
+                when (val result = eventService.deleteEvent(auth, eventId, scope, occurrenceStart)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastCalendarEvent(
+                            familyId = auth.family.id,
+                            calendarId = result.value,
+                            type = "event.deleted",
+                            eventId = eventId,
+                            repository = repository,
+                            familyCalendarService = familyCalendarService,
+                        )
+                        call.respond(OkResponse(ok = true))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/audit-log") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
+                val logs = eventService.listAuditLogs(auth, limit).map { it.toDto() }
+                call.respond(AuditLogsListResponse(logs = logs))
+            }
+        }
+
+        // Authenticated WebSocket live updates (Milestone 4)
+        webSocket("/ws") {
+            val origin = call.request.header(HttpHeaders.Origin)
+            if (origin != null) {
+                val expectedHost = call.request.header(HttpHeaders.Host)
+                    ?: call.request.origin.let { o ->
+                        if (o.serverPort == 80 || o.serverPort == 443) o.serverHost else "${o.serverHost}:${o.serverPort}"
+                    }
+                val originHostPort = runCatching {
+                    val uri = URI(origin)
+                    if (uri.port != -1) "${uri.host}:${uri.port}" else uri.host
+                }.getOrNull()
+                if (originHostPort == null || !originHostPort.equals(expectedHost, ignoreCase = true)) {
+                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Cross-origin WebSocket rejected"))
+                    return@webSocket
+                }
+            }
+
+            val token = call.request.cookies[SESSION_COOKIE_NAME]
+            val auth = authService.authenticateSession(token)
+            if (auth == null) {
+                close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Unauthorized"))
+                return@webSocket
+            }
+
+            val clientId = realtimeHub.register(auth.family.id, auth.member.id, this)
+            try {
+                for (frame in incoming) {
+                    // Keep connection open; client messages are ignored (server-push channel)
+                }
+            } finally {
+                realtimeHub.unregister(clientId)
             }
         }
 
@@ -676,6 +866,45 @@ private fun CalendarShareDetail.toDto(): CalendarShareDto = CalendarShareDto(
     permissions = share.permissions.map { it.name }.sorted(),
     createdAtEpochMs = share.createdAtEpochMs,
     updatedAtEpochMs = share.updatedAtEpochMs,
+)
+
+private fun EventRecord.toDto(): EventDto = EventDto(
+    id = id,
+    calendarId = calendarId,
+    title = title,
+    description = description,
+    location = location,
+    startAtEpochMs = startAtEpochMs,
+    endAtEpochMs = endAtEpochMs,
+    occurrenceStartEpochMs = startAtEpochMs,
+    occurrenceEndEpochMs = endAtEpochMs,
+    isRecurringInstance = !recurrenceRule.isNullOrBlank(),
+    allDay = allDay,
+    timezone = timezone,
+    colorOverride = colorOverride,
+    recurrenceRule = recurrenceRule,
+    attendeeMemberIds = attendeeMemberIds,
+    reminderMinutes = reminderMinutes,
+    sourceType = sourceType,
+    creatorMemberId = creatorMemberId,
+    lastEditorMemberId = lastEditorMemberId,
+    version = version,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
+)
+
+private fun ExpandedEventOccurrence.toDto(): EventDto = event.toDto().copy(
+    occurrenceStartEpochMs = occurrenceStartEpochMs,
+    occurrenceEndEpochMs = occurrenceEndEpochMs,
+    isRecurringInstance = isRecurringInstance,
+)
+
+private fun AuditLogRecord.toDto(): AuditLogDto = AuditLogDto(
+    id = id,
+    actorMemberId = actorMemberId,
+    action = action,
+    details = details,
+    createdAtEpochMs = createdAtEpochMs,
 )
 
 private fun BrowserDeviceRecord.toDto(currentDeviceId: String): DeviceDto = DeviceDto(

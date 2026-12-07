@@ -232,3 +232,81 @@ data class CalendarShareDto(
 data class CalendarSharesListResponse(
     val shares: List<CalendarShareDto>,
 )
+
+@Serializable
+data class CreateEventRequest(
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startAtEpochMs: Long,
+    val endAtEpochMs: Long,
+    val allDay: Boolean = false,
+    val timezone: String? = null,
+    val colorOverride: String? = null,
+    val recurrenceRule: String? = null,
+    val attendeeMemberIds: List<String> = emptyList(),
+    val reminderMinutes: List<Int> = emptyList(),
+)
+
+@Serializable
+data class UpdateEventRequest(
+    val expectedVersion: Int,
+    val title: String? = null,
+    val description: String? = null,
+    val location: String? = null,
+    val startAtEpochMs: Long? = null,
+    val endAtEpochMs: Long? = null,
+    val allDay: Boolean? = null,
+    val timezone: String? = null,
+    val colorOverride: String? = null,
+    val recurrenceRule: String? = null,
+    val attendeeMemberIds: List<String>? = null,
+    val reminderMinutes: List<Int>? = null,
+    val scope: String = "SERIES",
+    val occurrenceStartEpochMs: Long? = null,
+)
+
+@Serializable
+data class EventDto(
+    val id: String,
+    val calendarId: String,
+    val title: String,
+    val description: String,
+    val location: String,
+    val startAtEpochMs: Long,
+    val endAtEpochMs: Long,
+    val occurrenceStartEpochMs: Long,
+    val occurrenceEndEpochMs: Long,
+    val isRecurringInstance: Boolean = false,
+    val allDay: Boolean,
+    val timezone: String,
+    val colorOverride: String? = null,
+    val recurrenceRule: String? = null,
+    val attendeeMemberIds: List<String> = emptyList(),
+    val reminderMinutes: List<Int> = emptyList(),
+    val sourceType: String = "NATIVE",
+    val creatorMemberId: String,
+    val lastEditorMemberId: String,
+    val version: Int,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class EventsListResponse(
+    val events: List<EventDto>,
+)
+
+@Serializable
+data class AuditLogDto(
+    val id: String,
+    val actorMemberId: String?,
+    val action: String,
+    val details: String,
+    val createdAtEpochMs: Long,
+)
+
+@Serializable
+data class AuditLogsListResponse(
+    val logs: List<AuditLogDto>,
+)

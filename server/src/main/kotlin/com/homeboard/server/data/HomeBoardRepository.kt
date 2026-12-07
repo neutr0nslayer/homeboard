@@ -51,6 +51,12 @@ interface HomeBoardRepository {
     fun upsertCalendarShare(share: CalendarShareRecord): CalendarShareRecord
     fun deleteCalendarShare(calendarId: String, memberId: String): Boolean
 
+    fun createEvent(event: EventRecord)
+    fun findEventById(eventId: String): EventRecord?
+    fun listEventsForCalendars(calendarIds: Set<String>): List<EventRecord>
+    fun updateEventWithVersion(event: EventRecord, expectedVersion: Int): EventRecord?
+    fun softDeleteEvent(eventId: String, editorMemberId: String, nowEpochMs: Long): Boolean
+
     fun createDevice(device: BrowserDeviceRecord)
     fun findDeviceById(deviceId: String): BrowserDeviceRecord?
     fun listDevices(familyId: String): List<BrowserDeviceRecord>
@@ -64,4 +70,5 @@ interface HomeBoardRepository {
     fun revokeAllSessions(familyId: String, nowEpochMs: Long): Int
 
     fun appendAuditLog(entry: AuditLogRecord)
+    fun listAuditLogs(familyId: String, limit: Int = 50): List<AuditLogRecord>
 }

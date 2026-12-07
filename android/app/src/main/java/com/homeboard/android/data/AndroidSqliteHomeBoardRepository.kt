@@ -9,6 +9,7 @@ import com.homeboard.server.data.BrowserDeviceRecord
 import com.homeboard.server.data.CalendarPermission
 import com.homeboard.server.data.CalendarRecord
 import com.homeboard.server.data.CalendarShareRecord
+import com.homeboard.server.data.EventRecord
 import com.homeboard.server.data.FamilyRecord
 import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InvitationRecord
@@ -121,6 +122,46 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
             """.trimIndent(),
         )
         createV2Tables(db)
+        createV3Tables(db)
+    }
+
+    private fun createV3Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS events (
+                id TEXT PRIMARY KEY NOT NULL,
+                calendar_id TEXT NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '',
+                start_at INTEGER NOT NULL,
+                end_at INTEGER NOT NULL,
+                all_day INTEGER NOT NULL DEFAULT 0,
+                timezone TEXT NOT NULL DEFAULT 'UTC',
+                color_override TEXT,
+                recurrence_rule TEXT,
+                excluded_occurrences TEXT NOT NULL DEFAULT '',
+                attendee_member_ids TEXT NOT NULL DEFAULT '',
+                source_type TEXT NOT NULL DEFAULT 'NATIVE',
+                creator_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                last_editor_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                version INTEGER NOT NULL DEFAULT 1,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_events_calendar_start ON events(calendar_id, start_at)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS event_reminders (
+                event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                minutes_before INTEGER NOT NULL,
+                PRIMARY KEY (event_id, minutes_before)
+            )
+            """.trimIndent(),
+        )
     }
 
     private fun createV2Tables(db: SQLiteDatabase) {
@@ -178,6 +219,9 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createV2Tables(db)
+        }
+        if (oldVersion < 3) {
+            createV3Tables(db)
         }
     }
 
@@ -947,6 +991,211 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         return rows > 0
     }
 
+    override fun createEvent(event: EventRecord) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertOrThrow(
+                "events",
+                null,
+                ContentValues().apply {
+                    put("id", event.id)
+                    put("calendar_id", event.calendarId)
+                    put("title", event.title)
+                    put("description", event.description)
+                    put("location", event.location)
+                    put("start_at", event.startAtEpochMs)
+                    put("end_at", event.endAtEpochMs)
+                    put("all_day", if (event.allDay) 1 else 0)
+                    put("timezone", event.timezone)
+                    put("color_override", event.colorOverride)
+                    put("recurrence_rule", event.recurrenceRule)
+                    put("excluded_occurrences", event.excludedOccurrenceStarts.joinToString(","))
+                    put("attendee_member_ids", event.attendeeMemberIds.joinToString(","))
+                    put("source_type", event.sourceType)
+                    put("creator_member_id", event.creatorMemberId)
+                    put("last_editor_member_id", event.lastEditorMemberId)
+                    put("version", event.version)
+                    put("is_deleted", if (event.isDeleted) 1 else 0)
+                    put("created_at", event.createdAtEpochMs)
+                    put("updated_at", event.updatedAtEpochMs)
+                },
+            )
+            replaceReminders(db, event.id, event.reminderMinutes)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun findEventById(eventId: String): EventRecord? {
+        readableDatabase.rawQuery(
+            """
+            SELECT id, calendar_id, title, description, location, start_at, end_at, all_day,
+                   timezone, color_override, recurrence_rule, excluded_occurrences, attendee_member_ids,
+                   source_type, creator_member_id, last_editor_member_id, version, is_deleted, created_at, updated_at
+            FROM events WHERE id = ? AND is_deleted = 0 LIMIT 1
+            """.trimIndent(),
+            arrayOf(eventId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return readEventFromCursor(c, loadReminders(c.getString(0)))
+        }
+    }
+
+    override fun listEventsForCalendars(calendarIds: Set<String>): List<EventRecord> {
+        if (calendarIds.isEmpty()) return emptyList()
+        val placeholders = calendarIds.joinToString(",") { "?" }
+        val result = mutableListOf<EventRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, calendar_id, title, description, location, start_at, end_at, all_day,
+                   timezone, color_override, recurrence_rule, excluded_occurrences, attendee_member_ids,
+                   source_type, creator_member_id, last_editor_member_id, version, is_deleted, created_at, updated_at
+            FROM events WHERE is_deleted = 0 AND calendar_id IN ($placeholders) ORDER BY start_at ASC
+            """.trimIndent(),
+            calendarIds.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                result.add(readEventFromCursor(c, loadReminders(id)))
+            }
+        }
+        return result
+    }
+
+    override fun updateEventWithVersion(event: EventRecord, expectedVersion: Int): EventRecord? {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val nextVersion = expectedVersion + 1
+            val rows = db.update(
+                "events",
+                ContentValues().apply {
+                    put("title", event.title)
+                    put("description", event.description)
+                    put("location", event.location)
+                    put("start_at", event.startAtEpochMs)
+                    put("end_at", event.endAtEpochMs)
+                    put("all_day", if (event.allDay) 1 else 0)
+                    put("timezone", event.timezone)
+                    put("color_override", event.colorOverride)
+                    put("recurrence_rule", event.recurrenceRule)
+                    put("excluded_occurrences", event.excludedOccurrenceStarts.joinToString(","))
+                    put("attendee_member_ids", event.attendeeMemberIds.joinToString(","))
+                    put("last_editor_member_id", event.lastEditorMemberId)
+                    put("version", nextVersion)
+                    put("updated_at", event.updatedAtEpochMs)
+                },
+                "id = ? AND version = ? AND is_deleted = 0",
+                arrayOf(event.id, expectedVersion.toString()),
+            )
+            if (rows != 1) return null
+            replaceReminders(db, event.id, event.reminderMinutes)
+            db.setTransactionSuccessful()
+            event.copy(version = nextVersion)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun softDeleteEvent(eventId: String, editorMemberId: String, nowEpochMs: Long): Boolean {
+        val rows = writableDatabase.update(
+            "events",
+            ContentValues().apply {
+                put("is_deleted", 1)
+                put("last_editor_member_id", editorMemberId)
+                put("updated_at", nowEpochMs)
+            },
+            "id = ? AND is_deleted = 0",
+            arrayOf(eventId),
+        )
+        return rows > 0
+    }
+
+    override fun listAuditLogs(familyId: String, limit: Int): List<AuditLogRecord> {
+        val result = mutableListOf<AuditLogRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, actor_member_id, action, details, created_at FROM audit_log WHERE family_id = ? ORDER BY created_at DESC LIMIT ?",
+            arrayOf(familyId, limit.coerceIn(1, 200).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    AuditLogRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        actorMemberId = if (c.isNull(2)) null else c.getString(2),
+                        action = c.getString(3),
+                        details = c.getString(4),
+                        createdAtEpochMs = c.getLong(5),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    private fun replaceReminders(db: SQLiteDatabase, eventId: String, minutes: List<Int>) {
+        db.delete("event_reminders", "event_id = ?", arrayOf(eventId))
+        for (m in minutes.distinct().sorted()) {
+            db.insertWithOnConflict(
+                "event_reminders",
+                null,
+                ContentValues().apply {
+                    put("event_id", eventId)
+                    put("minutes_before", m)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
+    }
+
+    private fun loadReminders(eventId: String): List<Int> {
+        val list = mutableListOf<Int>()
+        readableDatabase.rawQuery(
+            "SELECT minutes_before FROM event_reminders WHERE event_id = ? ORDER BY minutes_before ASC",
+            arrayOf(eventId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(c.getInt(0))
+            }
+        }
+        return list
+    }
+
+    private fun readEventFromCursor(c: android.database.Cursor, reminders: List<Int>): EventRecord {
+        val excludedRaw = c.getString(11).orEmpty()
+        val excluded = excludedRaw.split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+        val attendeesRaw = c.getString(12).orEmpty()
+        val attendees = attendeesRaw.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return EventRecord(
+            id = c.getString(0),
+            calendarId = c.getString(1),
+            title = c.getString(2),
+            description = c.getString(3),
+            location = c.getString(4),
+            startAtEpochMs = c.getLong(5),
+            endAtEpochMs = c.getLong(6),
+            allDay = c.getInt(7) != 0,
+            timezone = c.getString(8),
+            colorOverride = if (c.isNull(9)) null else c.getString(9),
+            recurrenceRule = if (c.isNull(10)) null else c.getString(10),
+            excludedOccurrenceStarts = excluded,
+            attendeeMemberIds = attendees,
+            reminderMinutes = reminders,
+            sourceType = c.getString(13),
+            creatorMemberId = c.getString(14),
+            lastEditorMemberId = c.getString(15),
+            version = c.getInt(16),
+            isDeleted = c.getInt(17) != 0,
+            createdAtEpochMs = c.getLong(18),
+            updatedAtEpochMs = c.getLong(19),
+        )
+    }
+
     private fun serializePermissions(permissions: Set<CalendarPermission>): String =
         permissions.map { it.name }.sorted().joinToString(",")
 
@@ -960,6 +1209,6 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "homeboard.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
     }
 }
