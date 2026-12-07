@@ -58,10 +58,16 @@ data class PairingClaimRequest(
 )
 
 @Serializable
+data class PairingCodeCreateRequest(
+    val displayOnly: Boolean = false,
+)
+
+@Serializable
 data class PairingCodeResponse(
     val code: String,
     val expiresAtEpochMs: Long,
     val expiresInSeconds: Long,
+    val displayOnly: Boolean = false,
 )
 
 @Serializable
@@ -94,6 +100,7 @@ data class DeviceDto(
     val createdAtEpochMs: Long,
     val lastSeenAtEpochMs: Long,
     val isCurrent: Boolean = false,
+    val displayOnly: Boolean = false,
 )
 
 @Serializable
@@ -102,6 +109,7 @@ data class AuthSessionResponse(
     val member: MemberDto,
     val device: DeviceDto,
     val csrfToken: String,
+    val displayOnly: Boolean = false,
 )
 
 @Serializable
@@ -368,4 +376,102 @@ data class SyncRunDto(
 data class ExternalCalendarStatusResponse(
     val feed: ExternalCalendarDto,
     val recentRuns: List<SyncRunDto>,
+)
+
+@Serializable
+data class TaskDto(
+    val id: String,
+    val title: String,
+    val completed: Boolean = false,
+    val dueDate: String? = null,
+    val assignedMemberId: String? = null,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class TasksListResponse(
+    val tasks: List<TaskDto>,
+)
+
+@Serializable
+data class CreateTaskRequest(
+    val title: String,
+    val dueDate: String? = null,
+    val assignedMemberId: String? = null,
+)
+
+@Serializable
+data class UpdateTaskRequest(
+    val title: String? = null,
+    val completed: Boolean? = null,
+    val dueDate: String? = null,
+    val assignedMemberId: String? = null,
+)
+
+@Serializable
+data class NoteDto(
+    val id: String,
+    val title: String,
+    val content: String = "",
+    val pinned: Boolean = false,
+    val color: String = "#1e293b",
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class NotesListResponse(
+    val notes: List<NoteDto>,
+)
+
+@Serializable
+data class CreateNoteRequest(
+    val title: String,
+    val content: String = "",
+    val pinned: Boolean? = null,
+    val color: String? = null,
+)
+
+@Serializable
+data class UpdateNoteRequest(
+    val title: String? = null,
+    val content: String? = null,
+    val pinned: Boolean? = null,
+    val color: String? = null,
+)
+
+@Serializable
+data class AppSettingsDto(
+    val theme: String = "DARK",
+    val clockFormat: String = "12H",
+    val weatherEnabled: Boolean = false,
+    val weatherLocationName: String = "",
+    val weatherLatitude: Double? = null,
+    val weatherLongitude: Double? = null,
+    val weatherUnit: String = "C",
+    val updatedAtEpochMs: Long = 0L,
+)
+
+@Serializable
+data class UpdateAppSettingsRequest(
+    val theme: String? = null,
+    val clockFormat: String? = null,
+    val weatherEnabled: Boolean? = null,
+    val weatherLocationName: String? = null,
+    val weatherLatitude: Double? = null,
+    val weatherLongitude: Double? = null,
+    val weatherUnit: String? = null,
+)
+
+@Serializable
+data class WeatherDto(
+    val status: String,
+    val locationName: String = "",
+    val temperature: Double? = null,
+    val unit: String = "C",
+    val weatherCode: Int? = null,
+    val condition: String? = null,
+    val fetchedAtEpochMs: Long? = null,
+    val message: String? = null,
 )

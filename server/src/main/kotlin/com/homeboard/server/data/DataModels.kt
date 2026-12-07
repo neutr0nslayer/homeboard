@@ -51,6 +51,7 @@ data class BrowserDeviceRecord(
     val createdAtEpochMs: Long,
     val lastSeenAtEpochMs: Long,
     val revokedAtEpochMs: Long? = null,
+    val displayOnly: Boolean = false,
 )
 
 data class SessionRecord(
@@ -62,6 +63,7 @@ data class SessionRecord(
     val createdAtEpochMs: Long,
     val expiresAtEpochMs: Long,
     val revokedAtEpochMs: Long? = null,
+    val displayOnly: Boolean = false,
 )
 
 data class PairingCodeRecord(
@@ -73,6 +75,7 @@ data class PairingCodeRecord(
     val expiresAtEpochMs: Long,
     val consumedAtEpochMs: Long? = null,
     val consumedByDeviceId: String? = null,
+    val displayOnly: Boolean = false,
 )
 
 data class AuditLogRecord(
@@ -190,4 +193,41 @@ data class SyncRunRecord(
     val eventsUpserted: Int = 0,
     val eventsRemoved: Int = 0,
     val errorMessage: String? = null,
+)
+
+data class TaskRecord(
+    val id: String,
+    val familyId: String,
+    val title: String,
+    val completed: Boolean = false,
+    val dueDate: String? = null,
+    val assignedMemberId: String? = null,
+    val createdByMemberId: String?,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+data class NoteRecord(
+    val id: String,
+    val familyId: String,
+    val title: String,
+    val content: String = "",
+    val pinned: Boolean = false,
+    val color: String = "#1e293b",
+    val createdByMemberId: String?,
+    val updatedByMemberId: String?,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+data class AppSettingsRecord(
+    val familyId: String,
+    val theme: String = "DARK",
+    val clockFormat: String = "12H",
+    val weatherEnabled: Boolean = false,
+    val weatherLocationName: String = "",
+    val weatherLatitude: Double? = null,
+    val weatherLongitude: Double? = null,
+    val weatherUnit: String = "C",
+    val updatedAtEpochMs: Long,
 )

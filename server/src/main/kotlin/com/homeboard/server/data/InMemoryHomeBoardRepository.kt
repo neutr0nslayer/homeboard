@@ -16,6 +16,9 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     private val externalEvents = LinkedHashMap<Triple<String, String, String>, ExternalCalendarEventRecord>()
     private val syncRuns = mutableListOf<SyncRunRecord>()
     private val auditLogs = mutableListOf<AuditLogRecord>()
+    private val tasks = LinkedHashMap<String, TaskRecord>()
+    private val notes = LinkedHashMap<String, NoteRecord>()
+    private val appSettings = LinkedHashMap<String, AppSettingsRecord>()
 
     override fun getFamily(): FamilyRecord? = synchronized(lock) { family }
 
@@ -442,5 +445,62 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
             .filter { it.familyId == familyId }
             .sortedByDescending { it.createdAtEpochMs }
             .take(limit.coerceIn(1, 200))
+    }
+
+    override fun listTasks(familyId: String): List<TaskRecord> = synchronized(lock) {
+        tasks.values
+            .filter { it.familyId == familyId }
+            .sortedWith(compareBy<TaskRecord> { it.completed }.thenBy { it.dueDate ?: "9999-12-31" }.thenByDescending { it.createdAtEpochMs })
+    }
+
+    override fun findTaskById(taskId: String): TaskRecord? = synchronized(lock) {
+        tasks[taskId]
+    }
+
+    override fun createTask(task: TaskRecord) = synchronized(lock) {
+        tasks[task.id] = task
+    }
+
+    override fun updateTask(task: TaskRecord): TaskRecord? = synchronized(lock) {
+        if (!tasks.containsKey(task.id)) return null
+        tasks[task.id] = task
+        task
+    }
+
+    override fun deleteTask(taskId: String): Boolean = synchronized(lock) {
+        tasks.remove(taskId) != null
+    }
+
+    override fun listNotes(familyId: String): List<NoteRecord> = synchronized(lock) {
+        notes.values
+            .filter { it.familyId == familyId }
+            .sortedWith(compareByDescending<NoteRecord> { it.pinned }.thenByDescending { it.updatedAtEpochMs })
+    }
+
+    override fun findNoteById(noteId: String): NoteRecord? = synchronized(lock) {
+        notes[noteId]
+    }
+
+    override fun createNote(note: NoteRecord) = synchronized(lock) {
+        notes[note.id] = note
+    }
+
+    override fun updateNote(note: NoteRecord): NoteRecord? = synchronized(lock) {
+        if (!notes.containsKey(note.id)) return null
+        notes[note.id] = note
+        note
+    }
+
+    override fun deleteNote(noteId: String): Boolean = synchronized(lock) {
+        notes.remove(noteId) != null
+    }
+
+    override fun getAppSettings(familyId: String): AppSettingsRecord? = synchronized(lock) {
+        appSettings[familyId]
+    }
+
+    override fun upsertAppSettings(settings: AppSettingsRecord): AppSettingsRecord = synchronized(lock) {
+        appSettings[settings.familyId] = settings
+        settings
     }
 }
