@@ -15,6 +15,7 @@ import com.homeboard.server.service.AuthContext
 import com.homeboard.server.service.AuthService
 import com.homeboard.server.service.CalendarShareDetail
 import com.homeboard.server.service.CalendarWithPermissions
+import com.homeboard.server.service.DashboardService
 import com.homeboard.server.service.EventService
 import com.homeboard.server.service.ExpandedEventOccurrence
 import com.homeboard.server.service.ExternalCalendarService
@@ -72,6 +73,7 @@ fun Application.homeBoardModule(
     familyCalendarService: FamilyCalendarService = FamilyCalendarService(repository, authService),
     eventService: EventService = EventService(repository, familyCalendarService),
     externalCalendarService: ExternalCalendarService = ExternalCalendarService(repository),
+    dashboardService: DashboardService = DashboardService(repository),
     realtimeHub: RealtimeHub = RealtimeHub(),
     webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
 ) {
@@ -207,7 +209,7 @@ fun Application.homeBoardModule(
                     )
                 ) {
                     is ServiceResult.Ok -> {
-                        call.setSessionCookie(result.value.rawToken)
+                        call.setSessionCookie(result.value.rawToken, result.value.context.session.displayOnly)
                         call.respond(HttpStatusCode.OK, result.value.toResponse())
                     }
                     is ServiceResult.Error -> call.respondServiceError(result)
@@ -224,7 +226,8 @@ fun Application.homeBoardModule(
                     )
                     return@post
                 }
-                when (val result = authService.generatePairingCode(auth.member.id)) {
+                val req = runCatching { call.receive<PairingCodeCreateRequest>() }.getOrElse { PairingCodeCreateRequest() }
+                when (val result = authService.generatePairingCode(auth.member.id, displayOnly = req.displayOnly)) {
                     is ServiceResult.Ok -> {
                         call.respond(
                             HttpStatusCode.Created,
@@ -232,6 +235,7 @@ fun Application.homeBoardModule(
                                 code = result.value.code,
                                 expiresAtEpochMs = result.value.expiresAtEpochMs,
                                 expiresInSeconds = result.value.expiresInSeconds,
+                                displayOnly = result.value.displayOnly,
                             ),
                         )
                     }
@@ -245,7 +249,7 @@ fun Application.homeBoardModule(
             }
 
             post("/auth/logout") {
-                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val auth = call.requireAuthenticatedMutation(authService, allowDisplayOnly = true) ?: return@post
                 authService.logout(auth)
                 call.clearSessionCookie()
                 call.respond(OkResponse(ok = true))
@@ -730,6 +734,125 @@ fun Application.homeBoardModule(
                     is ServiceResult.Error -> call.respondServiceError(result)
                 }
             }
+
+            // Tasks, Notes, Settings, and Weather (Milestone 6)
+            get("/tasks") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = dashboardService.listTasks(auth)) {
+                    is ServiceResult.Ok -> call.respond(TasksListResponse(tasks = result.value))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/tasks") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val req = call.receive<CreateTaskRequest>()
+                when (val result = dashboardService.createTask(auth, req)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "task.updated")
+                        call.respond(HttpStatusCode.Created, result.value)
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/tasks/{taskId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val taskId = call.parameters["taskId"].orEmpty()
+                val req = call.receive<UpdateTaskRequest>()
+                when (val result = dashboardService.updateTask(auth, taskId, req)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "task.updated")
+                        call.respond(result.value)
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/tasks/{taskId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val taskId = call.parameters["taskId"].orEmpty()
+                when (val result = dashboardService.deleteTask(auth, taskId)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "task.updated")
+                        call.respond(OkResponse(ok = true))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/notes") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = dashboardService.listNotes(auth)) {
+                    is ServiceResult.Ok -> call.respond(NotesListResponse(notes = result.value))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/notes") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val req = call.receive<CreateNoteRequest>()
+                when (val result = dashboardService.createNote(auth, req)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "note.updated")
+                        call.respond(HttpStatusCode.Created, result.value)
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/notes/{noteId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val noteId = call.parameters["noteId"].orEmpty()
+                val req = call.receive<UpdateNoteRequest>()
+                when (val result = dashboardService.updateNote(auth, noteId, req)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "note.updated")
+                        call.respond(result.value)
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/notes/{noteId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val noteId = call.parameters["noteId"].orEmpty()
+                when (val result = dashboardService.deleteNote(auth, noteId)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "note.updated")
+                        call.respond(OkResponse(ok = true))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/settings") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = dashboardService.getSettings(auth)) {
+                    is ServiceResult.Ok -> call.respond(result.value)
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/settings") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val req = call.receive<UpdateAppSettingsRequest>()
+                when (val result = dashboardService.updateSettings(auth, req)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "settings.updated")
+                        call.respond(result.value)
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/weather") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = dashboardService.getWeather(auth)) {
+                    is ServiceResult.Ok -> call.respond(result.value)
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
         }
 
         // Authenticated WebSocket live updates (Milestone 4)
@@ -861,7 +984,10 @@ private suspend fun ApplicationCall.requireAuthenticated(authService: AuthServic
     return auth
 }
 
-private suspend fun ApplicationCall.requireAuthenticatedMutation(authService: AuthService): AuthContext? {
+private suspend fun ApplicationCall.requireAuthenticatedMutation(
+    authService: AuthService,
+    allowDisplayOnly: Boolean = false,
+): AuthContext? {
     if (!validateSameOrigin()) return null
     val auth = requireAuthenticated(authService) ?: return null
     val csrfHeader = request.header(CSRF_HEADER_NAME)
@@ -869,17 +995,26 @@ private suspend fun ApplicationCall.requireAuthenticatedMutation(authService: Au
         respondApiError(HttpStatusCode.Forbidden, "INVALID_CSRF_TOKEN", "Missing or invalid CSRF token.")
         return null
     }
+    if (!allowDisplayOnly && auth.session.displayOnly) {
+        respondApiError(
+            HttpStatusCode.Forbidden,
+            "DISPLAY_READ_ONLY",
+            "This display device has read-only access.",
+        )
+        return null
+    }
     return auth
 }
 
-private fun ApplicationCall.setSessionCookie(rawToken: String) {
+private fun ApplicationCall.setSessionCookie(rawToken: String, displayOnly: Boolean = false) {
+    val ttlMs = if (displayOnly) AuthService.DISPLAY_SESSION_TTL_MS else AuthService.SESSION_TTL_MS
     response.cookies.append(
         Cookie(
             name = SESSION_COOKIE_NAME,
             value = rawToken,
             httpOnly = true,
             path = "/",
-            maxAge = (AuthService.SESSION_TTL_MS / 1000L).toInt(),
+            maxAge = (ttlMs / 1000L).toInt(),
             extensions = mapOf("SameSite" to "Lax"),
         ),
     )
@@ -913,6 +1048,7 @@ private fun AuthContext.toResponse(): AuthSessionResponse = AuthSessionResponse(
     member = member.toDto(),
     device = device.toDto(currentDeviceId = device.id),
     csrfToken = session.csrfToken,
+    displayOnly = session.displayOnly,
 )
 
 private fun MemberRecord.toDto(): MemberDto = MemberDto(
@@ -1030,4 +1166,5 @@ private fun BrowserDeviceRecord.toDto(currentDeviceId: String): DeviceDto = Devi
     createdAtEpochMs = createdAtEpochMs,
     lastSeenAtEpochMs = lastSeenAtEpochMs,
     isCurrent = id == currentDeviceId,
+    displayOnly = displayOnly,
 )
