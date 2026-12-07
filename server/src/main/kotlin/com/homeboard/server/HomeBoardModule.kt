@@ -3,9 +3,14 @@ package com.homeboard.server
 import com.homeboard.server.data.BrowserDeviceRecord
 import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InMemoryHomeBoardRepository
+import com.homeboard.server.data.InvitationRecord
+import com.homeboard.server.data.MemberRecord
 import com.homeboard.server.data.MemberRole
 import com.homeboard.server.service.AuthContext
 import com.homeboard.server.service.AuthService
+import com.homeboard.server.service.CalendarShareDetail
+import com.homeboard.server.service.CalendarWithPermissions
+import com.homeboard.server.service.FamilyCalendarService
 import com.homeboard.server.service.IssuedSession
 import com.homeboard.server.service.ServiceResult
 import com.homeboard.server.web.ContentTypeResolver
@@ -35,6 +40,7 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
@@ -48,6 +54,7 @@ fun Application.homeBoardModule(
     startedAtEpochMs: Long = System.currentTimeMillis(),
     repository: HomeBoardRepository = InMemoryHomeBoardRepository(),
     authService: AuthService = AuthService(repository),
+    familyCalendarService: FamilyCalendarService = FamilyCalendarService(repository, authService),
     webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
 ) {
     install(DefaultHeaders) {
@@ -260,6 +267,225 @@ fun Application.homeBoardModule(
                     is ServiceResult.Error -> call.respondServiceError(result)
                 }
             }
+
+            // Family and membership (Milestone 3)
+            get("/family") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = familyCalendarService.getFamily(auth)) {
+                    is ServiceResult.Ok -> call.respond(
+                        FamilyDto(
+                            id = result.value.id,
+                            name = result.value.name,
+                            timezone = result.value.timezone,
+                        ),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/family") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val req = call.receive<UpdateFamilyRequest>()
+                when (val result = familyCalendarService.updateFamily(auth, req.name, req.timezone)) {
+                    is ServiceResult.Ok -> call.respond(
+                        FamilyDto(
+                            id = result.value.id,
+                            name = result.value.name,
+                            timezone = result.value.timezone,
+                        ),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/members") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val members = familyCalendarService.listMembers(auth).map { it.toDto() }
+                call.respond(MembersListResponse(members = members))
+            }
+
+            patch("/members/{memberId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val memberId = call.parameters["memberId"].orEmpty()
+                val req = call.receive<UpdateMemberRequest>()
+                when (
+                    val result = familyCalendarService.updateMember(
+                        context = auth,
+                        targetMemberId = memberId,
+                        displayName = req.displayName,
+                        roleName = req.role,
+                        isActive = req.isActive,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/members/{memberId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val memberId = call.parameters["memberId"].orEmpty()
+                when (val result = familyCalendarService.deleteMember(auth, memberId)) {
+                    is ServiceResult.Ok -> call.respond(OkResponse(ok = true))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/invitations") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = familyCalendarService.listInvitations(auth)) {
+                    is ServiceResult.Ok -> call.respond(
+                        InvitationsListResponse(invitations = result.value.map { it.toDto() }),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/invitations") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val req = call.receive<CreateInvitationRequest>()
+                when (
+                    val result = familyCalendarService.createInvitation(
+                        context = auth,
+                        email = req.email,
+                        displayName = req.displayName,
+                        roleName = req.role,
+                        expiresInHours = req.expiresInHours,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(
+                        HttpStatusCode.Created,
+                        CreateInvitationResponse(
+                            invitation = result.value.invitation.toDto(),
+                            inviteCode = result.value.inviteCode,
+                        ),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/invitations/claim") {
+                if (!call.validateSameOrigin()) return@post
+                val req = call.receive<ClaimInvitationRequest>()
+                val clientKey = call.request.origin.remoteHost
+                when (
+                    val result = familyCalendarService.claimInvitation(
+                        clientKey = clientKey,
+                        inviteCode = req.inviteCode,
+                        password = req.password,
+                        displayName = req.displayName,
+                        deviceName = req.deviceName,
+                        userAgent = call.request.userAgent().orEmpty(),
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        call.setSessionCookie(result.value.rawToken)
+                        call.respond(HttpStatusCode.Created, result.value.toResponse())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            // Calendars and sharing (Milestone 3)
+            get("/calendars") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val calendars = familyCalendarService.listCalendars(auth).map { it.toDto() }
+                call.respond(CalendarsListResponse(calendars = calendars))
+            }
+
+            post("/calendars") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val req = call.receive<CreateCalendarRequest>()
+                when (
+                    val result = familyCalendarService.createCalendar(
+                        context = auth,
+                        name = req.name,
+                        description = req.description,
+                        color = req.color,
+                        timezone = req.timezone,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(HttpStatusCode.Created, result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/calendars/{calendarId}") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                when (val result = familyCalendarService.getCalendar(auth, calendarId)) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            patch("/calendars/{calendarId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                val req = call.receive<UpdateCalendarRequest>()
+                when (
+                    val result = familyCalendarService.updateCalendar(
+                        context = auth,
+                        calendarId = calendarId,
+                        name = req.name,
+                        description = req.description,
+                        color = req.color,
+                        timezone = req.timezone,
+                        isArchived = req.isArchived,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/calendars/{calendarId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                when (val result = familyCalendarService.deleteCalendar(auth, calendarId)) {
+                    is ServiceResult.Ok -> call.respond(OkResponse(ok = true))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/calendars/{calendarId}/shares") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                when (val result = familyCalendarService.listCalendarShares(auth, calendarId)) {
+                    is ServiceResult.Ok -> call.respond(
+                        CalendarSharesListResponse(shares = result.value.map { it.toDto() }),
+                    )
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            put("/calendars/{calendarId}/shares/{memberId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@put
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                val memberId = call.parameters["memberId"].orEmpty()
+                val req = call.receive<UpsertCalendarShareRequest>()
+                when (
+                    val result = familyCalendarService.upsertCalendarShare(
+                        context = auth,
+                        calendarId = calendarId,
+                        targetMemberId = memberId,
+                        permissionNames = req.permissions,
+                    )
+                ) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto())
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/calendars/{calendarId}/shares/{memberId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val calendarId = call.parameters["calendarId"].orEmpty()
+                val memberId = call.parameters["memberId"].orEmpty()
+                when (val result = familyCalendarService.deleteCalendarShare(auth, calendarId, memberId)) {
+                    is ServiceResult.Ok -> call.respond(OkResponse(ok = true))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
         }
 
         // Static React SPA serving from compiled web assets
@@ -405,14 +631,51 @@ private fun IssuedSession.toResponse(): AuthSessionResponse = context.toResponse
 
 private fun AuthContext.toResponse(): AuthSessionResponse = AuthSessionResponse(
     family = FamilyDto(id = family.id, name = family.name, timezone = family.timezone),
-    member = MemberDto(
-        id = member.id,
-        email = member.email,
-        displayName = member.displayName,
-        role = member.role.name,
-    ),
+    member = member.toDto(),
     device = device.toDto(currentDeviceId = device.id),
     csrfToken = session.csrfToken,
+)
+
+private fun MemberRecord.toDto(): MemberDto = MemberDto(
+    id = id,
+    email = email,
+    displayName = displayName,
+    role = role.name,
+    isActive = isActive,
+)
+
+private fun InvitationRecord.toDto(): InvitationDto = InvitationDto(
+    id = id,
+    email = email,
+    displayName = displayName,
+    role = role.name,
+    createdAtEpochMs = createdAtEpochMs,
+    expiresAtEpochMs = expiresAtEpochMs,
+    claimedAtEpochMs = claimedAtEpochMs,
+)
+
+private fun CalendarWithPermissions.toDto(): CalendarDto = CalendarDto(
+    id = calendar.id,
+    name = calendar.name,
+    description = calendar.description,
+    color = calendar.color,
+    timezone = calendar.timezone,
+    ownerMemberId = calendar.ownerMemberId,
+    isArchived = calendar.isArchived,
+    permissions = effectivePermissions.map { it.name }.sorted(),
+    createdAtEpochMs = calendar.createdAtEpochMs,
+    updatedAtEpochMs = calendar.updatedAtEpochMs,
+)
+
+private fun CalendarShareDetail.toDto(): CalendarShareDto = CalendarShareDto(
+    calendarId = share.calendarId,
+    memberId = share.memberId,
+    memberDisplayName = member.displayName,
+    memberEmail = member.email,
+    memberRole = member.role.name,
+    permissions = share.permissions.map { it.name }.sorted(),
+    createdAtEpochMs = share.createdAtEpochMs,
+    updatedAtEpochMs = share.updatedAtEpochMs,
 )
 
 private fun BrowserDeviceRecord.toDto(currentDeviceId: String): DeviceDto = DeviceDto(

@@ -309,7 +309,7 @@ class AuthService(
         return ServiceResult.Ok(count)
     }
 
-    private fun issueSessionForMember(
+    internal fun issueSessionForMember(
         family: FamilyRecord,
         member: MemberRecord,
         deviceName: String,

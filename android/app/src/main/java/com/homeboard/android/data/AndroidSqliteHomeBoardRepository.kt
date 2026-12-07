@@ -6,8 +6,12 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.homeboard.server.data.AuditLogRecord
 import com.homeboard.server.data.BrowserDeviceRecord
+import com.homeboard.server.data.CalendarPermission
+import com.homeboard.server.data.CalendarRecord
+import com.homeboard.server.data.CalendarShareRecord
 import com.homeboard.server.data.FamilyRecord
 import com.homeboard.server.data.HomeBoardRepository
+import com.homeboard.server.data.InvitationRecord
 import com.homeboard.server.data.MemberRecord
 import com.homeboard.server.data.MemberRole
 import com.homeboard.server.data.PairingCodeRecord
@@ -116,10 +120,65 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
             )
             """.trimIndent(),
         )
+        createV2Tables(db)
+    }
+
+    private fun createV2Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS invitations (
+                id TEXT PRIMARY KEY NOT NULL,
+                family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                email TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                created_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                claimed_at INTEGER,
+                claimed_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_invitations_token_hash ON invitations(token_hash)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_invitations_family ON invitations(family_id)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS calendars (
+                id TEXT PRIMARY KEY NOT NULL,
+                family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL,
+                color TEXT NOT NULL,
+                timezone TEXT NOT NULL,
+                owner_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_calendars_family ON calendars(family_id)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS calendar_shares (
+                calendar_id TEXT NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+                member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+                permissions TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (calendar_id, member_id)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_calendar_shares_member ON calendar_shares(member_id)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Versioned migrations will be added here starting from v2.
+        if (oldVersion < 2) {
+            createV2Tables(db)
+        }
     }
 
     override fun getFamily(): FamilyRecord? {
@@ -136,6 +195,25 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 updatedAtEpochMs = cursor.getLong(4),
             )
         }
+    }
+
+    override fun updateFamily(
+        familyId: String,
+        name: String,
+        timezone: String,
+        nowEpochMs: Long,
+    ): FamilyRecord? {
+        val rows = writableDatabase.update(
+            "families",
+            ContentValues().apply {
+                put("name", name)
+                put("timezone", timezone)
+                put("updated_at", nowEpochMs)
+            },
+            "id = ?",
+            arrayOf(familyId),
+        )
+        return if (rows > 0) getFamily() else null
     }
 
     override fun createInitialFamilyAndOwner(
@@ -226,6 +304,115 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 updatedAtEpochMs = cursor.getLong(7),
             )
         }
+    }
+
+    override fun listMembers(familyId: String): List<MemberRecord> {
+        val result = mutableListOf<MemberRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, email, display_name, role, is_active, created_at, updated_at FROM members WHERE family_id = ? ORDER BY created_at ASC",
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    MemberRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        email = c.getString(2),
+                        displayName = c.getString(3),
+                        role = MemberRole.valueOf(c.getString(4)),
+                        isActive = c.getInt(5) != 0,
+                        createdAtEpochMs = c.getLong(6),
+                        updatedAtEpochMs = c.getLong(7),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun createMemberWithCredential(
+        member: MemberRecord,
+        credential: PasswordCredentialRecord,
+    ): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM members WHERE LOWER(email) = LOWER(?)",
+                arrayOf(member.email.trim()),
+            ).use { c ->
+                if (c.moveToFirst() && c.getInt(0) > 0) return false
+            }
+            db.insertOrThrow(
+                "members",
+                null,
+                ContentValues().apply {
+                    put("id", member.id)
+                    put("family_id", member.familyId)
+                    put("email", member.email.trim().lowercase())
+                    put("display_name", member.displayName)
+                    put("role", member.role.name)
+                    put("is_active", if (member.isActive) 1 else 0)
+                    put("created_at", member.createdAtEpochMs)
+                    put("updated_at", member.updatedAtEpochMs)
+                },
+            )
+            db.insertOrThrow(
+                "password_credentials",
+                null,
+                ContentValues().apply {
+                    put("member_id", credential.memberId)
+                    put("password_hash", credential.passwordHash)
+                    put("updated_at", credential.updatedAtEpochMs)
+                },
+            )
+            db.setTransactionSuccessful()
+            true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun updateMember(
+        memberId: String,
+        displayName: String,
+        role: MemberRole,
+        isActive: Boolean,
+        nowEpochMs: Long,
+    ): MemberRecord? {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val rows = db.update(
+                "members",
+                ContentValues().apply {
+                    put("display_name", displayName)
+                    put("role", role.name)
+                    put("is_active", if (isActive) 1 else 0)
+                    put("updated_at", nowEpochMs)
+                },
+                "id = ?",
+                arrayOf(memberId),
+            )
+            if (rows == 0) return null
+            if (!isActive) {
+                db.update(
+                    "sessions",
+                    ContentValues().apply { put("revoked_at", nowEpochMs) },
+                    "member_id = ? AND revoked_at IS NULL",
+                    arrayOf(memberId),
+                )
+            }
+            db.setTransactionSuccessful()
+            findMemberById(memberId)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    override fun deleteMember(memberId: String, nowEpochMs: Long): Boolean {
+        val rows = writableDatabase.delete("members", "id = ?", arrayOf(memberId))
+        return rows > 0
     }
 
     override fun getPasswordCredential(memberId: String): PasswordCredentialRecord? {
@@ -493,8 +680,286 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         )
     }
 
+    override fun createInvitation(invitation: InvitationRecord) {
+        writableDatabase.insertOrThrow(
+            "invitations",
+            null,
+            ContentValues().apply {
+                put("id", invitation.id)
+                put("family_id", invitation.familyId)
+                put("email", invitation.email.trim().lowercase())
+                put("display_name", invitation.displayName)
+                put("role", invitation.role.name)
+                put("token_hash", invitation.tokenHash)
+                put("created_by_member_id", invitation.createdByMemberId)
+                put("created_at", invitation.createdAtEpochMs)
+                put("expires_at", invitation.expiresAtEpochMs)
+                if (invitation.claimedAtEpochMs != null) put("claimed_at", invitation.claimedAtEpochMs) else putNull("claimed_at")
+                put("claimed_by_member_id", invitation.claimedByMemberId)
+            },
+        )
+    }
+
+    override fun listInvitations(familyId: String): List<InvitationRecord> {
+        val result = mutableListOf<InvitationRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, email, display_name, role, token_hash, created_by_member_id, created_at, expires_at, claimed_at, claimed_by_member_id FROM invitations WHERE family_id = ? ORDER BY created_at DESC",
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    InvitationRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        email = c.getString(2),
+                        displayName = c.getString(3),
+                        role = MemberRole.valueOf(c.getString(4)),
+                        tokenHash = c.getString(5),
+                        createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                        createdAtEpochMs = c.getLong(7),
+                        expiresAtEpochMs = c.getLong(8),
+                        claimedAtEpochMs = if (c.isNull(9)) null else c.getLong(9),
+                        claimedByMemberId = if (c.isNull(10)) null else c.getString(10),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun findActiveInvitationByTokenHash(tokenHash: String, nowEpochMs: Long): InvitationRecord? {
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, email, display_name, role, token_hash, created_by_member_id, created_at, expires_at, claimed_at, claimed_by_member_id FROM invitations WHERE token_hash = ? AND claimed_at IS NULL AND expires_at > ? LIMIT 1",
+            arrayOf(tokenHash, nowEpochMs.toString()),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return InvitationRecord(
+                id = c.getString(0),
+                familyId = c.getString(1),
+                email = c.getString(2),
+                displayName = c.getString(3),
+                role = MemberRole.valueOf(c.getString(4)),
+                tokenHash = c.getString(5),
+                createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                createdAtEpochMs = c.getLong(7),
+                expiresAtEpochMs = c.getLong(8),
+                claimedAtEpochMs = if (c.isNull(9)) null else c.getLong(9),
+                claimedByMemberId = if (c.isNull(10)) null else c.getString(10),
+            )
+        }
+    }
+
+    override fun markInvitationClaimed(
+        invitationId: String,
+        nowEpochMs: Long,
+        claimedByMemberId: String,
+    ): Boolean {
+        val rows = writableDatabase.update(
+            "invitations",
+            ContentValues().apply {
+                put("claimed_at", nowEpochMs)
+                put("claimed_by_member_id", claimedByMemberId)
+            },
+            "id = ? AND claimed_at IS NULL",
+            arrayOf(invitationId),
+        )
+        return rows == 1
+    }
+
+    override fun createCalendar(calendar: CalendarRecord) {
+        writableDatabase.insertOrThrow(
+            "calendars",
+            null,
+            ContentValues().apply {
+                put("id", calendar.id)
+                put("family_id", calendar.familyId)
+                put("name", calendar.name)
+                put("description", calendar.description)
+                put("color", calendar.color)
+                put("timezone", calendar.timezone)
+                put("owner_member_id", calendar.ownerMemberId)
+                put("is_archived", if (calendar.isArchived) 1 else 0)
+                put("created_at", calendar.createdAtEpochMs)
+                put("updated_at", calendar.updatedAtEpochMs)
+            },
+        )
+    }
+
+    override fun findCalendarById(calendarId: String): CalendarRecord? {
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, name, description, color, timezone, owner_member_id, is_archived, created_at, updated_at FROM calendars WHERE id = ? LIMIT 1",
+            arrayOf(calendarId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return CalendarRecord(
+                id = c.getString(0),
+                familyId = c.getString(1),
+                name = c.getString(2),
+                description = c.getString(3),
+                color = c.getString(4),
+                timezone = c.getString(5),
+                ownerMemberId = c.getString(6),
+                isArchived = c.getInt(7) != 0,
+                createdAtEpochMs = c.getLong(8),
+                updatedAtEpochMs = c.getLong(9),
+            )
+        }
+    }
+
+    override fun listCalendars(familyId: String): List<CalendarRecord> {
+        val result = mutableListOf<CalendarRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, family_id, name, description, color, timezone, owner_member_id, is_archived, created_at, updated_at FROM calendars WHERE family_id = ? ORDER BY created_at ASC",
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    CalendarRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        name = c.getString(2),
+                        description = c.getString(3),
+                        color = c.getString(4),
+                        timezone = c.getString(5),
+                        ownerMemberId = c.getString(6),
+                        isArchived = c.getInt(7) != 0,
+                        createdAtEpochMs = c.getLong(8),
+                        updatedAtEpochMs = c.getLong(9),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun updateCalendar(
+        calendarId: String,
+        name: String,
+        description: String,
+        color: String,
+        timezone: String,
+        isArchived: Boolean,
+        nowEpochMs: Long,
+    ): CalendarRecord? {
+        val rows = writableDatabase.update(
+            "calendars",
+            ContentValues().apply {
+                put("name", name)
+                put("description", description)
+                put("color", color)
+                put("timezone", timezone)
+                put("is_archived", if (isArchived) 1 else 0)
+                put("updated_at", nowEpochMs)
+            },
+            "id = ?",
+            arrayOf(calendarId),
+        )
+        return if (rows > 0) findCalendarById(calendarId) else null
+    }
+
+    override fun deleteCalendar(calendarId: String): Boolean {
+        val rows = writableDatabase.delete("calendars", "id = ?", arrayOf(calendarId))
+        return rows > 0
+    }
+
+    override fun listCalendarShares(calendarId: String): List<CalendarShareRecord> {
+        val result = mutableListOf<CalendarShareRecord>()
+        readableDatabase.rawQuery(
+            "SELECT calendar_id, member_id, permissions, created_at, updated_at FROM calendar_shares WHERE calendar_id = ? ORDER BY created_at ASC",
+            arrayOf(calendarId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    CalendarShareRecord(
+                        calendarId = c.getString(0),
+                        memberId = c.getString(1),
+                        permissions = parsePermissions(c.getString(2)),
+                        createdAtEpochMs = c.getLong(3),
+                        updatedAtEpochMs = c.getLong(4),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun listSharesForMember(memberId: String): List<CalendarShareRecord> {
+        val result = mutableListOf<CalendarShareRecord>()
+        readableDatabase.rawQuery(
+            "SELECT calendar_id, member_id, permissions, created_at, updated_at FROM calendar_shares WHERE member_id = ? ORDER BY created_at ASC",
+            arrayOf(memberId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    CalendarShareRecord(
+                        calendarId = c.getString(0),
+                        memberId = c.getString(1),
+                        permissions = parsePermissions(c.getString(2)),
+                        createdAtEpochMs = c.getLong(3),
+                        updatedAtEpochMs = c.getLong(4),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun findCalendarShare(calendarId: String, memberId: String): CalendarShareRecord? {
+        readableDatabase.rawQuery(
+            "SELECT calendar_id, member_id, permissions, created_at, updated_at FROM calendar_shares WHERE calendar_id = ? AND member_id = ? LIMIT 1",
+            arrayOf(calendarId, memberId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return CalendarShareRecord(
+                calendarId = c.getString(0),
+                memberId = c.getString(1),
+                permissions = parsePermissions(c.getString(2)),
+                createdAtEpochMs = c.getLong(3),
+                updatedAtEpochMs = c.getLong(4),
+            )
+        }
+    }
+
+    override fun upsertCalendarShare(share: CalendarShareRecord): CalendarShareRecord {
+        val existing = findCalendarShare(share.calendarId, share.memberId)
+        val createdAt = existing?.createdAtEpochMs ?: share.createdAtEpochMs
+        writableDatabase.insertWithOnConflict(
+            "calendar_shares",
+            null,
+            ContentValues().apply {
+                put("calendar_id", share.calendarId)
+                put("member_id", share.memberId)
+                put("permissions", serializePermissions(share.permissions))
+                put("created_at", createdAt)
+                put("updated_at", share.updatedAtEpochMs)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+        return share.copy(createdAtEpochMs = createdAt)
+    }
+
+    override fun deleteCalendarShare(calendarId: String, memberId: String): Boolean {
+        val rows = writableDatabase.delete(
+            "calendar_shares",
+            "calendar_id = ? AND member_id = ?",
+            arrayOf(calendarId, memberId),
+        )
+        return rows > 0
+    }
+
+    private fun serializePermissions(permissions: Set<CalendarPermission>): String =
+        permissions.map { it.name }.sorted().joinToString(",")
+
+    private fun parsePermissions(raw: String): Set<CalendarPermission> =
+        raw.split(",")
+            .mapNotNull { token ->
+                val trimmed = token.trim()
+                if (trimmed.isEmpty()) null else runCatching { CalendarPermission.valueOf(trimmed) }.getOrNull()
+            }
+            .toSet()
+
     companion object {
         private const val DATABASE_NAME = "homeboard.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
     }
 }

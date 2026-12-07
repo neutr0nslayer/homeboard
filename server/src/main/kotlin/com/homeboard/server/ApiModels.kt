@@ -82,6 +82,7 @@ data class MemberDto(
     val email: String,
     val displayName: String,
     val role: String,
+    val isActive: Boolean = true,
 )
 
 @Serializable
@@ -116,4 +117,118 @@ data class RevokeAllResponse(
 @Serializable
 data class OkResponse(
     val ok: Boolean = true,
+)
+
+@Serializable
+data class UpdateFamilyRequest(
+    val name: String? = null,
+    val timezone: String? = null,
+)
+
+@Serializable
+data class MembersListResponse(
+    val members: List<MemberDto>,
+)
+
+@Serializable
+data class UpdateMemberRequest(
+    val displayName: String? = null,
+    val role: String? = null,
+    val isActive: Boolean? = null,
+)
+
+@Serializable
+data class CreateInvitationRequest(
+    val email: String,
+    val displayName: String,
+    val role: String = "MEMBER",
+    val expiresInHours: Int = 72,
+)
+
+@Serializable
+data class InvitationDto(
+    val id: String,
+    val email: String,
+    val displayName: String,
+    val role: String,
+    val createdAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+    val claimedAtEpochMs: Long? = null,
+)
+
+@Serializable
+data class CreateInvitationResponse(
+    val invitation: InvitationDto,
+    val inviteCode: String,
+)
+
+@Serializable
+data class InvitationsListResponse(
+    val invitations: List<InvitationDto>,
+)
+
+@Serializable
+data class ClaimInvitationRequest(
+    val inviteCode: String,
+    val password: String,
+    val displayName: String? = null,
+    val deviceName: String = "Member Browser",
+)
+
+@Serializable
+data class CreateCalendarRequest(
+    val name: String,
+    val description: String = "",
+    val color: String = "#3b82f6",
+    val timezone: String? = null,
+)
+
+@Serializable
+data class UpdateCalendarRequest(
+    val name: String? = null,
+    val description: String? = null,
+    val color: String? = null,
+    val timezone: String? = null,
+    val isArchived: Boolean? = null,
+)
+
+@Serializable
+data class CalendarDto(
+    val id: String,
+    val name: String,
+    val description: String,
+    val color: String,
+    val timezone: String,
+    val ownerMemberId: String,
+    val isArchived: Boolean,
+    val permissions: List<String>,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class CalendarsListResponse(
+    val calendars: List<CalendarDto>,
+)
+
+@Serializable
+data class UpsertCalendarShareRequest(
+    val permissions: List<String>,
+)
+
+@Serializable
+data class CalendarShareDto(
+    val calendarId: String,
+    val memberId: String,
+    val memberDisplayName: String,
+    val memberEmail: String,
+    val memberRole: String,
+    val permissions: List<String>,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class CalendarSharesListResponse(
+    val shares: List<CalendarShareDto>,
 )

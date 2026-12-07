@@ -18,6 +18,46 @@ export interface MemberDto {
   email: string;
   displayName: string;
   role: string;
+  isActive: boolean;
+}
+
+export interface InvitationDto {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  createdAtEpochMs: number;
+  expiresAtEpochMs: number;
+  claimedAtEpochMs?: number | null;
+}
+
+export interface CreateInvitationResponse {
+  invitation: InvitationDto;
+  inviteCode: string;
+}
+
+export interface CalendarDto {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  timezone: string;
+  ownerMemberId: string;
+  isArchived: boolean;
+  permissions: string[];
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface CalendarShareDto {
+  calendarId: string;
+  memberId: string;
+  memberDisplayName: string;
+  memberEmail: string;
+  memberRole: string;
+  permissions: string[];
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
 }
 
 export interface DeviceDto {
@@ -144,4 +184,109 @@ export const api = {
     request<{ revokedSessions: number }>('/api/v1/auth/sessions/revoke-all', {
       method: 'POST',
     }),
+
+  // Milestone 3: Family, Members, Invitations
+  getFamily: () => request<FamilyDto>('/api/v1/family'),
+
+  updateFamily: (payload: { name?: string; timezone?: string }) =>
+    request<FamilyDto>('/api/v1/family', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listMembers: () => request<{ members: MemberDto[] }>('/api/v1/members'),
+
+  updateMember: (
+    memberId: string,
+    payload: { displayName?: string; role?: string; isActive?: boolean },
+  ) =>
+    request<MemberDto>(`/api/v1/members/${encodeURIComponent(memberId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteMember: (memberId: string) =>
+    request<{ ok: boolean }>(`/api/v1/members/${encodeURIComponent(memberId)}`, {
+      method: 'DELETE',
+    }),
+
+  listInvitations: () => request<{ invitations: InvitationDto[] }>('/api/v1/invitations'),
+
+  createInvitation: (payload: {
+    email: string;
+    displayName: string;
+    role: string;
+    expiresInHours?: number;
+  }) =>
+    request<CreateInvitationResponse>('/api/v1/invitations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  claimInvitation: (payload: {
+    inviteCode: string;
+    password: string;
+    displayName?: string;
+    deviceName: string;
+  }) =>
+    request<AuthSession>('/api/v1/invitations/claim', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Milestone 3: Calendars & Sharing
+  listCalendars: () => request<{ calendars: CalendarDto[] }>('/api/v1/calendars'),
+
+  createCalendar: (payload: {
+    name: string;
+    description: string;
+    color: string;
+    timezone?: string;
+  }) =>
+    request<CalendarDto>('/api/v1/calendars', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateCalendar: (
+    calendarId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      color?: string;
+      timezone?: string;
+      isArchived?: boolean;
+    },
+  ) =>
+    request<CalendarDto>(`/api/v1/calendars/${encodeURIComponent(calendarId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCalendar: (calendarId: string) =>
+    request<{ ok: boolean }>(`/api/v1/calendars/${encodeURIComponent(calendarId)}`, {
+      method: 'DELETE',
+    }),
+
+  listCalendarShares: (calendarId: string) =>
+    request<{ shares: CalendarShareDto[] }>(
+      `/api/v1/calendars/${encodeURIComponent(calendarId)}/shares`,
+    ),
+
+  upsertCalendarShare: (calendarId: string, memberId: string, permissions: string[]) =>
+    request<CalendarShareDto>(
+      `/api/v1/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(memberId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ permissions }),
+      },
+    ),
+
+  deleteCalendarShare: (calendarId: string, memberId: string) =>
+    request<{ ok: boolean }>(
+      `/api/v1/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(memberId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 };

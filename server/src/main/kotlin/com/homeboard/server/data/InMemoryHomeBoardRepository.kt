@@ -8,9 +8,25 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     private val devices = LinkedHashMap<String, BrowserDeviceRecord>()
     private val sessions = LinkedHashMap<String, SessionRecord>()
     private val pairingCodes = LinkedHashMap<String, PairingCodeRecord>()
+    private val invitations = LinkedHashMap<String, InvitationRecord>()
+    private val calendars = LinkedHashMap<String, CalendarRecord>()
+    private val calendarShares = LinkedHashMap<Pair<String, String>, CalendarShareRecord>()
     private val auditLogs = mutableListOf<AuditLogRecord>()
 
     override fun getFamily(): FamilyRecord? = synchronized(lock) { family }
+
+    override fun updateFamily(
+        familyId: String,
+        name: String,
+        timezone: String,
+        nowEpochMs: Long,
+    ): FamilyRecord? = synchronized(lock) {
+        val current = family ?: return null
+        if (current.id != familyId) return null
+        val updated = current.copy(name = name, timezone = timezone, updatedAtEpochMs = nowEpochMs)
+        family = updated
+        updated
+    }
 
     override fun createInitialFamilyAndOwner(
         family: FamilyRecord,
@@ -31,6 +47,57 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     override fun findMemberByEmail(email: String): MemberRecord? = synchronized(lock) {
         val normalized = email.trim().lowercase()
         members.values.firstOrNull { it.email.lowercase() == normalized }
+    }
+
+    override fun listMembers(familyId: String): List<MemberRecord> = synchronized(lock) {
+        members.values
+            .filter { it.familyId == familyId }
+            .sortedBy { it.createdAtEpochMs }
+    }
+
+    override fun createMemberWithCredential(
+        member: MemberRecord,
+        credential: PasswordCredentialRecord,
+    ): Boolean = synchronized(lock) {
+        val normalized = member.email.trim().lowercase()
+        if (members.values.any { it.email.lowercase() == normalized }) return false
+        members[member.id] = member.copy(email = normalized)
+        credentials[member.id] = credential
+        true
+    }
+
+    override fun updateMember(
+        memberId: String,
+        displayName: String,
+        role: MemberRole,
+        isActive: Boolean,
+        nowEpochMs: Long,
+    ): MemberRecord? = synchronized(lock) {
+        val existing = members[memberId] ?: return null
+        val updated = existing.copy(
+            displayName = displayName,
+            role = role,
+            isActive = isActive,
+            updatedAtEpochMs = nowEpochMs,
+        )
+        members[memberId] = updated
+        if (!isActive) {
+            sessions.entries.forEach { (id, session) ->
+                if (session.memberId == memberId && session.revokedAtEpochMs == null) {
+                    sessions[id] = session.copy(revokedAtEpochMs = nowEpochMs)
+                }
+            }
+        }
+        updated
+    }
+
+    override fun deleteMember(memberId: String, nowEpochMs: Long): Boolean = synchronized(lock) {
+        val removed = members.remove(memberId) ?: return false
+        credentials.remove(removed.id)
+        sessions.entries.removeIf { it.value.memberId == memberId }
+        devices.entries.removeIf { it.value.memberId == memberId }
+        calendarShares.entries.removeIf { it.key.second == memberId }
+        true
     }
 
     override fun getPasswordCredential(memberId: String): PasswordCredentialRecord? = synchronized(lock) {
@@ -57,6 +124,112 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
         )
         pairingCodes[consumed.id] = consumed
         consumed
+    }
+
+    override fun createInvitation(invitation: InvitationRecord) = synchronized(lock) {
+        invitations[invitation.id] = invitation
+    }
+
+    override fun listInvitations(familyId: String): List<InvitationRecord> = synchronized(lock) {
+        invitations.values
+            .filter { it.familyId == familyId }
+            .sortedByDescending { it.createdAtEpochMs }
+    }
+
+    override fun findActiveInvitationByTokenHash(tokenHash: String, nowEpochMs: Long): InvitationRecord? =
+        synchronized(lock) {
+            invitations.values.firstOrNull {
+                it.tokenHash == tokenHash &&
+                    it.claimedAtEpochMs == null &&
+                    it.expiresAtEpochMs > nowEpochMs
+            }
+        }
+
+    override fun markInvitationClaimed(
+        invitationId: String,
+        nowEpochMs: Long,
+        claimedByMemberId: String,
+    ): Boolean = synchronized(lock) {
+        val existing = invitations[invitationId] ?: return false
+        if (existing.claimedAtEpochMs != null) return false
+        invitations[invitationId] = existing.copy(
+            claimedAtEpochMs = nowEpochMs,
+            claimedByMemberId = claimedByMemberId,
+        )
+        true
+    }
+
+    override fun createCalendar(calendar: CalendarRecord) = synchronized(lock) {
+        calendars[calendar.id] = calendar
+    }
+
+    override fun findCalendarById(calendarId: String): CalendarRecord? = synchronized(lock) {
+        calendars[calendarId]
+    }
+
+    override fun listCalendars(familyId: String): List<CalendarRecord> = synchronized(lock) {
+        calendars.values
+            .filter { it.familyId == familyId }
+            .sortedBy { it.createdAtEpochMs }
+    }
+
+    override fun updateCalendar(
+        calendarId: String,
+        name: String,
+        description: String,
+        color: String,
+        timezone: String,
+        isArchived: Boolean,
+        nowEpochMs: Long,
+    ): CalendarRecord? = synchronized(lock) {
+        val existing = calendars[calendarId] ?: return null
+        val updated = existing.copy(
+            name = name,
+            description = description,
+            color = color,
+            timezone = timezone,
+            isArchived = isArchived,
+            updatedAtEpochMs = nowEpochMs,
+        )
+        calendars[calendarId] = updated
+        updated
+    }
+
+    override fun deleteCalendar(calendarId: String): Boolean = synchronized(lock) {
+        val removed = calendars.remove(calendarId) ?: return false
+        calendarShares.entries.removeIf { it.key.first == removed.id }
+        true
+    }
+
+    override fun listCalendarShares(calendarId: String): List<CalendarShareRecord> = synchronized(lock) {
+        calendarShares.values
+            .filter { it.calendarId == calendarId }
+            .sortedBy { it.createdAtEpochMs }
+    }
+
+    override fun listSharesForMember(memberId: String): List<CalendarShareRecord> = synchronized(lock) {
+        calendarShares.values
+            .filter { it.memberId == memberId }
+            .sortedBy { it.createdAtEpochMs }
+    }
+
+    override fun findCalendarShare(calendarId: String, memberId: String): CalendarShareRecord? = synchronized(lock) {
+        calendarShares[calendarId to memberId]
+    }
+
+    override fun upsertCalendarShare(share: CalendarShareRecord): CalendarShareRecord = synchronized(lock) {
+        val existing = calendarShares[share.calendarId to share.memberId]
+        val toStore = if (existing != null) {
+            share.copy(createdAtEpochMs = existing.createdAtEpochMs)
+        } else {
+            share
+        }
+        calendarShares[share.calendarId to share.memberId] = toStore
+        toStore
+    }
+
+    override fun deleteCalendarShare(calendarId: String, memberId: String): Boolean = synchronized(lock) {
+        calendarShares.remove(calendarId to memberId) != null
     }
 
     override fun createDevice(device: BrowserDeviceRecord) = synchronized(lock) {
