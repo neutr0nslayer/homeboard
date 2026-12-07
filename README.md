@@ -1,5 +1,20 @@
 # HomeBoard
 
+[![GitHub stars](https://img.shields.io/github/stars/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/stargazers)
+[![GitHub watchers](https://img.shields.io/github/watchers/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/watchers)
+[![GitHub forks](https://img.shields.io/github/forks/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/network/members)
+[![GitHub issues](https://img.shields.io/github/issues/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/issues)
+[![GitHub release](https://img.shields.io/github/v/release/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/releases)
+[![GitHub downloads](https://img.shields.io/github/downloads/neutr0nslayer/homeboard/total?style=flat)](https://github.com/neutr0nslayer/homeboard/releases)
+[![Last commit](https://img.shields.io/github/last-commit/neutr0nslayer/homeboard?style=flat)](https://github.com/neutr0nslayer/homeboard/commits/main)
+
+![Platform](https://img.shields.io/badge/platform-Android%208.0%2B%20%7C%20Android%20TV-3DDC84?style=flat&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat&logo=kotlin&logoColor=white)
+![Ktor](https://img.shields.io/badge/Ktor-087CFA?style=flat&logo=ktor&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat&logo=sqlite&logoColor=white)
+
 HomeBoard is a self-hosted, local-first family calendar and wall-display dashboard that runs natively on an Android tablet or Android TV. It embeds a Ktor HTTP/WebSocket server, a local SQLite database, and a compiled React web interface directly inside a single Android application—requiring no external server, cloud account, telemetry, or OAuth integration.
 
 ---
