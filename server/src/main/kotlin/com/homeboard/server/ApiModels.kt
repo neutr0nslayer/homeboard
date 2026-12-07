@@ -310,3 +310,62 @@ data class AuditLogDto(
 data class AuditLogsListResponse(
     val logs: List<AuditLogDto>,
 )
+
+@Serializable
+data class CreateExternalCalendarRequest(
+    val name: String,
+    val feedUrl: String,
+    val color: String = "#10b981",
+    val targetCalendarId: String? = null,
+    val syncIntervalMinutes: Int = 30,
+    val allowInsecureHttp: Boolean = false,
+)
+
+@Serializable
+data class UpdateExternalCalendarRequest(
+    val name: String? = null,
+    val feedUrl: String? = null,
+    val color: String? = null,
+    val targetCalendarId: String? = null,
+    val syncIntervalMinutes: Int? = null,
+    val allowInsecureHttp: Boolean? = null,
+)
+
+@Serializable
+data class ExternalCalendarDto(
+    val id: String,
+    val name: String,
+    val configured: Boolean = true,
+    val color: String,
+    val targetCalendarId: String? = null,
+    val syncIntervalMinutes: Int,
+    val allowInsecureHttp: Boolean,
+    val lastSyncAtEpochMs: Long? = null,
+    val lastSyncStatus: String,
+    val lastError: String? = null,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Serializable
+data class ExternalCalendarsListResponse(
+    val feeds: List<ExternalCalendarDto>,
+)
+
+@Serializable
+data class SyncRunDto(
+    val id: String,
+    val feedId: String,
+    val startedAtEpochMs: Long,
+    val finishedAtEpochMs: Long,
+    val status: String,
+    val eventsUpserted: Int,
+    val eventsRemoved: Int,
+    val errorMessage: String? = null,
+)
+
+@Serializable
+data class ExternalCalendarStatusResponse(
+    val feed: ExternalCalendarDto,
+    val recentRuns: List<SyncRunDto>,
+)

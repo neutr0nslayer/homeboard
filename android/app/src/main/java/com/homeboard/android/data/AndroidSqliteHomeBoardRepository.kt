@@ -10,6 +10,8 @@ import com.homeboard.server.data.CalendarPermission
 import com.homeboard.server.data.CalendarRecord
 import com.homeboard.server.data.CalendarShareRecord
 import com.homeboard.server.data.EventRecord
+import com.homeboard.server.data.ExternalCalendarEventRecord
+import com.homeboard.server.data.ExternalCalendarRecord
 import com.homeboard.server.data.FamilyRecord
 import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InvitationRecord
@@ -18,6 +20,7 @@ import com.homeboard.server.data.MemberRole
 import com.homeboard.server.data.PairingCodeRecord
 import com.homeboard.server.data.PasswordCredentialRecord
 import com.homeboard.server.data.SessionRecord
+import com.homeboard.server.data.SyncRunRecord
 
 class AndroidSqliteHomeBoardRepository(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION),
@@ -123,6 +126,72 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         )
         createV2Tables(db)
         createV3Tables(db)
+        createV4Tables(db)
+    }
+
+    private fun createV4Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS external_calendars (
+                id TEXT PRIMARY KEY NOT NULL,
+                family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                encrypted_url TEXT NOT NULL,
+                color TEXT NOT NULL,
+                target_calendar_id TEXT REFERENCES calendars(id) ON DELETE SET NULL,
+                sync_interval_minutes INTEGER NOT NULL DEFAULT 30,
+                allow_insecure_http INTEGER NOT NULL DEFAULT 0,
+                etag TEXT,
+                last_modified TEXT,
+                last_sync_at INTEGER,
+                last_sync_status TEXT NOT NULL DEFAULT 'NEVER',
+                last_error TEXT,
+                created_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_external_calendars_family ON external_calendars(family_id)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS external_calendar_events (
+                id TEXT PRIMARY KEY NOT NULL,
+                feed_id TEXT NOT NULL REFERENCES external_calendars(id) ON DELETE CASCADE,
+                uid TEXT NOT NULL,
+                recurrence_id TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '',
+                start_at INTEGER NOT NULL,
+                end_at INTEGER NOT NULL,
+                all_day INTEGER NOT NULL DEFAULT 0,
+                timezone TEXT NOT NULL DEFAULT 'UTC',
+                recurrence_rule TEXT,
+                excluded_occurrences TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'CONFIRMED',
+                is_tombstoned INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(feed_id, uid, recurrence_id)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_ext_events_feed_start ON external_calendar_events(feed_id, start_at)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sync_runs (
+                id TEXT PRIMARY KEY NOT NULL,
+                feed_id TEXT NOT NULL REFERENCES external_calendars(id) ON DELETE CASCADE,
+                started_at INTEGER NOT NULL,
+                finished_at INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                events_upserted INTEGER NOT NULL DEFAULT 0,
+                events_removed INTEGER NOT NULL DEFAULT 0,
+                error_message TEXT
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_sync_runs_feed ON sync_runs(feed_id, started_at)")
     }
 
     private fun createV3Tables(db: SQLiteDatabase) {
@@ -222,6 +291,9 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         }
         if (oldVersion < 3) {
             createV3Tables(db)
+        }
+        if (oldVersion < 4) {
+            createV4Tables(db)
         }
     }
 
@@ -1135,6 +1207,255 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         return result
     }
 
+    override fun createExternalCalendar(feed: ExternalCalendarRecord) {
+        writableDatabase.insertOrThrow("external_calendars", null, feedToContentValues(feed))
+    }
+
+    override fun findExternalCalendarById(feedId: String): ExternalCalendarRecord? {
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, name, encrypted_url, color, target_calendar_id, sync_interval_minutes,
+                   allow_insecure_http, etag, last_modified, last_sync_at, last_sync_status, last_error,
+                   created_by_member_id, created_at, updated_at
+            FROM external_calendars WHERE id = ? LIMIT 1
+            """.trimIndent(),
+            arrayOf(feedId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return readFeedFromCursor(c)
+        }
+    }
+
+    override fun listExternalCalendars(familyId: String): List<ExternalCalendarRecord> {
+        val result = mutableListOf<ExternalCalendarRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, name, encrypted_url, color, target_calendar_id, sync_interval_minutes,
+                   allow_insecure_http, etag, last_modified, last_sync_at, last_sync_status, last_error,
+                   created_by_member_id, created_at, updated_at
+            FROM external_calendars WHERE family_id = ? ORDER BY created_at ASC
+            """.trimIndent(),
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(readFeedFromCursor(c))
+            }
+        }
+        return result
+    }
+
+    override fun updateExternalCalendar(feed: ExternalCalendarRecord): ExternalCalendarRecord? {
+        val rows = writableDatabase.update(
+            "external_calendars",
+            feedToContentValues(feed),
+            "id = ?",
+            arrayOf(feed.id),
+        )
+        return if (rows > 0) feed else null
+    }
+
+    override fun deleteExternalCalendar(feedId: String): Boolean {
+        return writableDatabase.delete("external_calendars", "id = ?", arrayOf(feedId)) > 0
+    }
+
+    override fun listExternalCalendarEvents(feedIds: Set<String>): List<ExternalCalendarEventRecord> {
+        if (feedIds.isEmpty()) return emptyList()
+        val placeholders = feedIds.joinToString(",") { "?" }
+        val result = mutableListOf<ExternalCalendarEventRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, feed_id, uid, recurrence_id, title, description, location, start_at, end_at,
+                   all_day, timezone, recurrence_rule, excluded_occurrences, status, is_tombstoned, updated_at
+            FROM external_calendar_events
+            WHERE feed_id IN ($placeholders) AND is_tombstoned = 0 AND status != 'CANCELLED'
+            ORDER BY start_at ASC
+            """.trimIndent(),
+            feedIds.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(readExternalEventFromCursor(c))
+            }
+        }
+        return result
+    }
+
+    override fun listAllExternalCalendarEventsForFeed(feedId: String): List<ExternalCalendarEventRecord> {
+        val result = mutableListOf<ExternalCalendarEventRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, feed_id, uid, recurrence_id, title, description, location, start_at, end_at,
+                   all_day, timezone, recurrence_rule, excluded_occurrences, status, is_tombstoned, updated_at
+            FROM external_calendar_events WHERE feed_id = ?
+            """.trimIndent(),
+            arrayOf(feedId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(readExternalEventFromCursor(c))
+            }
+        }
+        return result
+    }
+
+    override fun upsertExternalCalendarEvent(event: ExternalCalendarEventRecord) {
+        val db = writableDatabase
+        val existingId = db.rawQuery(
+            "SELECT id FROM external_calendar_events WHERE feed_id = ? AND uid = ? AND recurrence_id = ? LIMIT 1",
+            arrayOf(event.feedId, event.uid, event.recurrenceId),
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+
+        val values = ContentValues().apply {
+            put("id", existingId ?: event.id)
+            put("feed_id", event.feedId)
+            put("uid", event.uid)
+            put("recurrence_id", event.recurrenceId)
+            put("title", event.title)
+            put("description", event.description)
+            put("location", event.location)
+            put("start_at", event.startAtEpochMs)
+            put("end_at", event.endAtEpochMs)
+            put("all_day", if (event.allDay) 1 else 0)
+            put("timezone", event.timezone)
+            put("recurrence_rule", event.recurrenceRule)
+            put("excluded_occurrences", event.excludedOccurrenceStarts.joinToString(","))
+            put("status", event.status)
+            put("is_tombstoned", if (event.isTombstoned) 1 else 0)
+            put("updated_at", event.updatedAtEpochMs)
+        }
+        db.insertWithOnConflict("external_calendar_events", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    override fun tombstoneMissingExternalEvents(
+        feedId: String,
+        activeKeys: Set<Pair<String, String>>,
+        nowEpochMs: Long,
+    ): Int {
+        val existing = listAllExternalCalendarEventsForFeed(feedId)
+        var count = 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (ev in existing) {
+                if (!ev.isTombstoned && (ev.uid to ev.recurrenceId) !in activeKeys) {
+                    db.update(
+                        "external_calendar_events",
+                        ContentValues().apply {
+                            put("is_tombstoned", 1)
+                            put("updated_at", nowEpochMs)
+                        },
+                        "id = ?",
+                        arrayOf(ev.id),
+                    )
+                    count++
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return count
+    }
+
+    override fun recordSyncRun(run: SyncRunRecord) {
+        writableDatabase.insertOrThrow(
+            "sync_runs",
+            null,
+            ContentValues().apply {
+                put("id", run.id)
+                put("feed_id", run.feedId)
+                put("started_at", run.startedAtEpochMs)
+                put("finished_at", run.finishedAtEpochMs)
+                put("status", run.status)
+                put("events_upserted", run.eventsUpserted)
+                put("events_removed", run.eventsRemoved)
+                put("error_message", run.errorMessage)
+            },
+        )
+    }
+
+    override fun listSyncRuns(feedId: String, limit: Int): List<SyncRunRecord> {
+        val result = mutableListOf<SyncRunRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, feed_id, started_at, finished_at, status, events_upserted, events_removed, error_message FROM sync_runs WHERE feed_id = ? ORDER BY started_at DESC LIMIT ?",
+            arrayOf(feedId, limit.coerceIn(1, 50).toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    SyncRunRecord(
+                        id = c.getString(0),
+                        feedId = c.getString(1),
+                        startedAtEpochMs = c.getLong(2),
+                        finishedAtEpochMs = c.getLong(3),
+                        status = c.getString(4),
+                        eventsUpserted = c.getInt(5),
+                        eventsRemoved = c.getInt(6),
+                        errorMessage = if (c.isNull(7)) null else c.getString(7),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    private fun feedToContentValues(feed: ExternalCalendarRecord): ContentValues = ContentValues().apply {
+        put("id", feed.id)
+        put("family_id", feed.familyId)
+        put("name", feed.name)
+        put("encrypted_url", feed.encryptedUrl)
+        put("color", feed.color)
+        put("target_calendar_id", feed.targetCalendarId)
+        put("sync_interval_minutes", feed.syncIntervalMinutes)
+        put("allow_insecure_http", if (feed.allowInsecureHttp) 1 else 0)
+        put("etag", feed.etag)
+        put("last_modified", feed.lastModified)
+        if (feed.lastSyncAtEpochMs != null) put("last_sync_at", feed.lastSyncAtEpochMs) else putNull("last_sync_at")
+        put("last_sync_status", feed.lastSyncStatus)
+        put("last_error", feed.lastError)
+        put("created_by_member_id", feed.createdByMemberId)
+        put("created_at", feed.createdAtEpochMs)
+        put("updated_at", feed.updatedAtEpochMs)
+    }
+
+    private fun readFeedFromCursor(c: android.database.Cursor): ExternalCalendarRecord = ExternalCalendarRecord(
+        id = c.getString(0),
+        familyId = c.getString(1),
+        name = c.getString(2),
+        encryptedUrl = c.getString(3),
+        color = c.getString(4),
+        targetCalendarId = if (c.isNull(5)) null else c.getString(5),
+        syncIntervalMinutes = c.getInt(6),
+        allowInsecureHttp = c.getInt(7) != 0,
+        etag = if (c.isNull(8)) null else c.getString(8),
+        lastModified = if (c.isNull(9)) null else c.getString(9),
+        lastSyncAtEpochMs = if (c.isNull(10)) null else c.getLong(10),
+        lastSyncStatus = c.getString(11),
+        lastError = if (c.isNull(12)) null else c.getString(12),
+        createdByMemberId = if (c.isNull(13)) null else c.getString(13),
+        createdAtEpochMs = c.getLong(14),
+        updatedAtEpochMs = c.getLong(15),
+    )
+
+    private fun readExternalEventFromCursor(c: android.database.Cursor): ExternalCalendarEventRecord {
+        val excluded = c.getString(12).orEmpty().split(",").mapNotNull { it.trim().toLongOrNull() }
+        return ExternalCalendarEventRecord(
+            id = c.getString(0),
+            feedId = c.getString(1),
+            uid = c.getString(2),
+            recurrenceId = c.getString(3),
+            title = c.getString(4),
+            description = c.getString(5),
+            location = c.getString(6),
+            startAtEpochMs = c.getLong(7),
+            endAtEpochMs = c.getLong(8),
+            allDay = c.getInt(9) != 0,
+            timezone = c.getString(10),
+            recurrenceRule = if (c.isNull(11)) null else c.getString(11),
+            excludedOccurrenceStarts = excluded,
+            status = c.getString(13),
+            isTombstoned = c.getInt(14) != 0,
+            updatedAtEpochMs = c.getLong(15),
+        )
+    }
+
     private fun replaceReminders(db: SQLiteDatabase, eventId: String, minutes: List<Int>) {
         db.delete("event_reminders", "event_id = ?", arrayOf(eventId))
         for (m in minutes.distinct().sorted()) {
@@ -1209,6 +1530,6 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "homeboard.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
     }
 }

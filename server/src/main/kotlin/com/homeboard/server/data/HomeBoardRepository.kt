@@ -57,6 +57,20 @@ interface HomeBoardRepository {
     fun updateEventWithVersion(event: EventRecord, expectedVersion: Int): EventRecord?
     fun softDeleteEvent(eventId: String, editorMemberId: String, nowEpochMs: Long): Boolean
 
+    fun createExternalCalendar(feed: ExternalCalendarRecord)
+    fun findExternalCalendarById(feedId: String): ExternalCalendarRecord?
+    fun listExternalCalendars(familyId: String): List<ExternalCalendarRecord>
+    fun updateExternalCalendar(feed: ExternalCalendarRecord): ExternalCalendarRecord?
+    fun deleteExternalCalendar(feedId: String): Boolean
+
+    fun listExternalCalendarEvents(feedIds: Set<String>): List<ExternalCalendarEventRecord>
+    fun listAllExternalCalendarEventsForFeed(feedId: String): List<ExternalCalendarEventRecord>
+    fun upsertExternalCalendarEvent(event: ExternalCalendarEventRecord)
+    fun tombstoneMissingExternalEvents(feedId: String, activeKeys: Set<Pair<String, String>>, nowEpochMs: Long): Int
+
+    fun recordSyncRun(run: SyncRunRecord)
+    fun listSyncRuns(feedId: String, limit: Int = 20): List<SyncRunRecord>
+
     fun createDevice(device: BrowserDeviceRecord)
     fun findDeviceById(deviceId: String): BrowserDeviceRecord?
     fun listDevices(familyId: String): List<BrowserDeviceRecord>
