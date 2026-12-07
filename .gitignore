@@ -44,6 +44,7 @@ android/app/src/main/assets/web/
 .env.local
 *.local
 gravity.md
+CHECKPOINT.md
 
 # TEMP
 readme.md
