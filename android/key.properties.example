@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties (which is gitignored) and fill in your signing values.
+# Never commit android/key.properties or your .jks keystore file.
+storeFile=C:/path/to/homeboard-release.jks
+storePassword=CHANGE_ME
+keyAlias=homeboard
+keyPassword=CHANGE_ME
