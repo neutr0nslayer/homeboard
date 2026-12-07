@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -81,6 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = ServerPreferences(this)
+        applyKeepScreenOn(preferences.getKeepScreenOn())
 
         setContent {
             MaterialTheme(
@@ -98,6 +101,15 @@ class MainActivity : ComponentActivity() {
                     HomeBoardHostScreen(
                         state = state,
                         initialPort = preferences.getPort(),
+                        initialKeepScreenOn = preferences.getKeepScreenOn(),
+                        initialStartOnBoot = preferences.getStartOnBoot(),
+                        onKeepScreenOnChanged = { enabled ->
+                            preferences.setKeepScreenOn(enabled)
+                            applyKeepScreenOn(enabled)
+                        },
+                        onStartOnBootChanged = { enabled ->
+                            preferences.setStartOnBoot(enabled)
+                        },
                         onStartServer = { port ->
                             preferences.setPort(port)
                             requestNotificationAndStart(port)
@@ -108,6 +120,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -131,12 +151,18 @@ class MainActivity : ComponentActivity() {
 private fun HomeBoardHostScreen(
     state: ServerState,
     initialPort: Int,
+    initialKeepScreenOn: Boolean,
+    initialStartOnBoot: Boolean,
+    onKeepScreenOnChanged: (Boolean) -> Unit,
+    onStartOnBootChanged: (Boolean) -> Unit,
     onStartServer: (Int) -> Unit,
     onStopServer: () -> Unit,
 ) {
     var portInput by remember { mutableStateOf(initialPort.toString()) }
     var portError by remember { mutableStateOf<String?>(null) }
     var uptimeSeconds by remember { mutableLongStateOf(0L) }
+    var keepScreenOn by remember { mutableStateOf(initialKeepScreenOn) }
+    var startOnBoot by remember { mutableStateOf(initialStartOnBoot) }
 
     LaunchedEffect(state.isRunning, state.startedAtEpochMs) {
         while (state.isRunning && state.startedAtEpochMs != null) {
@@ -330,6 +356,80 @@ private fun HomeBoardHostScreen(
         // Pairing & Devices Card (when server is running)
         if (state.isRunning) {
             PairingAndDevicesCard(lanUrls = state.lanUrls)
+        }
+
+        // Host & Display Settings Card (Milestone 7)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Host & Wall Display Settings",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Keep Screen On",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Prevent the display from sleeping while HomeBoard is open.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8),
+                        )
+                    }
+                    Switch(
+                        checked = keepScreenOn,
+                        onCheckedChange = { enabled ->
+                            keepScreenOn = enabled
+                            onKeepScreenOnChanged(enabled)
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Start Server on Boot",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Attempt to start the embedded server automatically after reboot. " +
+                                "Some Android TV and OEM battery savers require disabling battery optimization for HomeBoard.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8),
+                        )
+                    }
+                    Switch(
+                        checked = startOnBoot,
+                        onCheckedChange = { enabled ->
+                            startOnBoot = enabled
+                            onStartOnBootChanged(enabled)
+                        },
+                    )
+                }
+            }
         }
 
         // Security Notice

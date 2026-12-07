@@ -15,6 +15,7 @@ import com.homeboard.server.service.AuthContext
 import com.homeboard.server.service.AuthService
 import com.homeboard.server.service.CalendarShareDetail
 import com.homeboard.server.service.CalendarWithPermissions
+import com.homeboard.server.service.BackupService
 import com.homeboard.server.service.DashboardService
 import com.homeboard.server.service.EventService
 import com.homeboard.server.service.ExpandedEventOccurrence
@@ -74,6 +75,7 @@ fun Application.homeBoardModule(
     eventService: EventService = EventService(repository, familyCalendarService),
     externalCalendarService: ExternalCalendarService = ExternalCalendarService(repository),
     dashboardService: DashboardService = DashboardService(repository),
+    backupService: BackupService = BackupService(repository),
     realtimeHub: RealtimeHub = RealtimeHub(),
     webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
 ) {
@@ -850,6 +852,28 @@ fun Application.homeBoardModule(
                 val auth = call.requireAuthenticated(authService) ?: return@get
                 when (val result = dashboardService.getWeather(auth)) {
                     is ServiceResult.Ok -> call.respond(result.value)
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            // Milestone 7: Owner-only Backup & Restore (secrets excluded)
+            get("/backup/export") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                when (val result = backupService.exportBackup(auth)) {
+                    is ServiceResult.Ok -> call.respond(result.value)
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/backup/restore") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                val payload = call.receive<BackupPayloadDto>()
+                when (val result = backupService.restoreBackup(auth, payload)) {
+                    is ServiceResult.Ok -> {
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "calendar.updated")
+                        realtimeHub.broadcastFamilyEvent(auth.family.id, "settings.updated")
+                        call.respond(result.value)
+                    }
                     is ServiceResult.Error -> call.respondServiceError(result)
                 }
             }
