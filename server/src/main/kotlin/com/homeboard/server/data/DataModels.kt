@@ -7,6 +7,16 @@ enum class MemberRole {
     VIEWER,
 }
 
+enum class CalendarPermission {
+    READ,
+    CREATE,
+    EDIT_OWN,
+    EDIT_ALL,
+    DELETE_OWN,
+    DELETE_ALL,
+    MANAGE_SHARING,
+}
+
 data class FamilyRecord(
     val id: String,
     val name: String,
@@ -72,4 +82,39 @@ data class AuditLogRecord(
     val action: String,
     val details: String,
     val createdAtEpochMs: Long,
+)
+
+data class InvitationRecord(
+    val id: String,
+    val familyId: String,
+    val email: String,
+    val displayName: String,
+    val role: MemberRole,
+    val tokenHash: String,
+    val createdByMemberId: String?,
+    val createdAtEpochMs: Long,
+    val expiresAtEpochMs: Long,
+    val claimedAtEpochMs: Long? = null,
+    val claimedByMemberId: String? = null,
+)
+
+data class CalendarRecord(
+    val id: String,
+    val familyId: String,
+    val name: String,
+    val description: String,
+    val color: String,
+    val timezone: String,
+    val ownerMemberId: String,
+    val isArchived: Boolean = false,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+data class CalendarShareRecord(
+    val calendarId: String,
+    val memberId: String,
+    val permissions: Set<CalendarPermission>,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
 )
