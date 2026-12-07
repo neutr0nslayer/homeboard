@@ -1,0 +1,426 @@
+package com.homeboard.server
+
+import com.homeboard.server.data.BrowserDeviceRecord
+import com.homeboard.server.data.HomeBoardRepository
+import com.homeboard.server.data.InMemoryHomeBoardRepository
+import com.homeboard.server.data.MemberRole
+import com.homeboard.server.service.AuthContext
+import com.homeboard.server.service.AuthService
+import com.homeboard.server.service.IssuedSession
+import com.homeboard.server.service.ServiceResult
+import com.homeboard.server.web.ContentTypeResolver
+import com.homeboard.server.web.EmptyWebAssetProvider
+import com.homeboard.server.web.WebAssetProvider
+import io.ktor.http.ContentType
+import io.ktor.http.Cookie
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.install
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.defaultheaders.DefaultHeaders
+import io.ktor.server.plugins.origin
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.header
+import io.ktor.server.request.path
+import io.ktor.server.request.receive
+import io.ktor.server.request.userAgent
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import kotlinx.serialization.json.Json
+import java.net.URI
+
+private const val SESSION_COOKIE_NAME = "homeboard_session"
+private const val CSRF_HEADER_NAME = "X-CSRF-Token"
+
+fun Application.homeBoardModule(
+    config: ServerConfig,
+    startedAtEpochMs: Long = System.currentTimeMillis(),
+    repository: HomeBoardRepository = InMemoryHomeBoardRepository(),
+    authService: AuthService = AuthService(repository),
+    webAssetProvider: WebAssetProvider = EmptyWebAssetProvider,
+) {
+    install(DefaultHeaders) {
+        header("X-Content-Type-Options", "nosniff")
+        header("X-Frame-Options", "DENY")
+        header("Referrer-Policy", "no-referrer")
+        header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+        )
+    }
+
+    install(ContentNegotiation) {
+        json(
+            Json {
+                encodeDefaults = true
+                ignoreUnknownKeys = true
+            },
+        )
+    }
+
+    install(StatusPages) {
+        exception<BadRequestException> { call, _ ->
+            call.respondApiError(HttpStatusCode.BadRequest, "BAD_REQUEST", "Invalid request body.")
+        }
+        status(HttpStatusCode.NotFound) { call, status ->
+            if (call.request.path().startsWith("/api/")) {
+                call.respondApiError(status, "NOT_FOUND", "The requested resource was not found.")
+            }
+        }
+        exception<Throwable> { call, _ ->
+            call.respondApiError(
+                HttpStatusCode.InternalServerError,
+                "INTERNAL_ERROR",
+                "An unexpected server error occurred.",
+            )
+        }
+    }
+
+    routing {
+        route("/api/v1") {
+            get("/health") {
+                val now = System.currentTimeMillis()
+                val uptimeSeconds = ((now - startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                call.respond(
+                    HealthResponse(
+                        status = "ok",
+                        service = "homeboard",
+                        version = config.appVersion,
+                        uptimeSeconds = uptimeSeconds,
+                        timestampEpochMs = now,
+                    ),
+                )
+            }
+
+            get("/server/info") {
+                val now = System.currentTimeMillis()
+                val uptimeSeconds = ((now - startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                call.respond(
+                    ServerInfoResponse(
+                        name = "HomeBoard",
+                        version = config.appVersion,
+                        deviceName = config.deviceName,
+                        port = config.port,
+                        uptimeSeconds = uptimeSeconds,
+                        initialized = authService.isInitialized(),
+                    ),
+                )
+            }
+
+            post("/setup/initialize") {
+                if (!call.validateSameOrigin()) return@post
+                val req = call.receive<SetupInitializeRequest>()
+                when (
+                    val result = authService.initializeSetup(
+                        familyName = req.familyName,
+                        ownerDisplayName = req.displayName,
+                        ownerEmail = req.email,
+                        password = req.password,
+                        timezone = req.timezone,
+                        deviceName = req.deviceName,
+                        userAgent = call.request.userAgent().orEmpty(),
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        call.setSessionCookie(result.value.rawToken)
+                        call.respond(HttpStatusCode.Created, result.value.toResponse())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/auth/login") {
+                if (!call.validateSameOrigin()) return@post
+                val req = call.receive<LoginRequest>()
+                val clientKey = call.request.origin.remoteHost
+                when (
+                    val result = authService.login(
+                        clientKey = clientKey,
+                        email = req.email,
+                        password = req.password,
+                        deviceName = req.deviceName,
+                        userAgent = call.request.userAgent().orEmpty(),
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        call.setSessionCookie(result.value.rawToken)
+                        call.respond(HttpStatusCode.OK, result.value.toResponse())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/pairing/claim") {
+                if (!call.validateSameOrigin()) return@post
+                val req = call.receive<PairingClaimRequest>()
+                val clientKey = call.request.origin.remoteHost
+                when (
+                    val result = authService.claimPairingCode(
+                        clientKey = clientKey,
+                        code = req.code,
+                        email = req.email,
+                        password = req.password,
+                        deviceName = req.deviceName,
+                        userAgent = call.request.userAgent().orEmpty(),
+                    )
+                ) {
+                    is ServiceResult.Ok -> {
+                        call.setSessionCookie(result.value.rawToken)
+                        call.respond(HttpStatusCode.OK, result.value.toResponse())
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            post("/pairing/code") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                if (auth.member.role != MemberRole.OWNER && auth.member.role != MemberRole.ADMIN) {
+                    call.respondApiError(
+                        HttpStatusCode.Forbidden,
+                        "FORBIDDEN",
+                        "Only owners or admins can generate pairing codes.",
+                    )
+                    return@post
+                }
+                when (val result = authService.generatePairingCode(auth.member.id)) {
+                    is ServiceResult.Ok -> {
+                        call.respond(
+                            HttpStatusCode.Created,
+                            PairingCodeResponse(
+                                code = result.value.code,
+                                expiresAtEpochMs = result.value.expiresAtEpochMs,
+                                expiresInSeconds = result.value.expiresInSeconds,
+                            ),
+                        )
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/auth/me") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                call.respond(auth.toResponse())
+            }
+
+            post("/auth/logout") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                authService.logout(auth)
+                call.clearSessionCookie()
+                call.respond(OkResponse(ok = true))
+            }
+
+            post("/auth/sessions/revoke-all") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@post
+                when (val result = authService.revokeAllSessions(auth)) {
+                    is ServiceResult.Ok -> {
+                        call.clearSessionCookie()
+                        call.respond(RevokeAllResponse(revokedSessions = result.value))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            get("/devices") {
+                val auth = call.requireAuthenticated(authService) ?: return@get
+                val devices = authService.listDevices().map { it.toDto(currentDeviceId = auth.device.id) }
+                call.respond(DevicesListResponse(devices = devices))
+            }
+
+            patch("/devices/{deviceId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@patch
+                val deviceId = call.parameters["deviceId"].orEmpty()
+                val req = call.receive<RenameDeviceRequest>()
+                when (val result = authService.renameDevice(auth, deviceId, req.name)) {
+                    is ServiceResult.Ok -> call.respond(result.value.toDto(currentDeviceId = auth.device.id))
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+
+            delete("/devices/{deviceId}") {
+                val auth = call.requireAuthenticatedMutation(authService) ?: return@delete
+                val deviceId = call.parameters["deviceId"].orEmpty()
+                when (val result = authService.revokeDevice(auth, deviceId)) {
+                    is ServiceResult.Ok -> {
+                        if (deviceId == auth.device.id) {
+                            call.clearSessionCookie()
+                        }
+                        call.respond(OkResponse(ok = true))
+                    }
+                    is ServiceResult.Error -> call.respondServiceError(result)
+                }
+            }
+        }
+
+        // Static React SPA serving from compiled web assets
+        get("/") {
+            call.respondWebAssetOrFallback(webAssetProvider, "index.html", config)
+        }
+        get("/{path...}") {
+            val rawPath = call.parameters.getAll("path")?.joinToString("/").orEmpty()
+            if (rawPath.startsWith("api/")) {
+                call.respondApiError(HttpStatusCode.NotFound, "NOT_FOUND", "The requested API endpoint was not found.")
+                return@get
+            }
+            val safePath = ContentTypeResolver.sanitizeRelativePath(rawPath)
+            if (safePath == null) {
+                call.respondApiError(HttpStatusCode.BadRequest, "INVALID_PATH", "Invalid asset path.")
+                return@get
+            }
+            val asset = webAssetProvider.open(safePath)
+            if (asset != null) {
+                call.respondBytes(asset.bytes, ContentType.parse(asset.contentType))
+            } else if (!safePath.contains('.')) {
+                // SPA client-side route fallback (e.g., /pair, /setup, /devices)
+                call.respondWebAssetOrFallback(webAssetProvider, "index.html", config)
+            } else {
+                call.respond(HttpStatusCode.NotFound)
+            }
+        }
+    }
+}
+
+private suspend fun ApplicationCall.respondWebAssetOrFallback(
+    provider: WebAssetProvider,
+    path: String,
+    config: ServerConfig,
+) {
+    val asset = provider.open(path)
+    if (asset != null) {
+        respondBytes(asset.bytes, ContentType.parse(asset.contentType))
+    } else {
+        respondText(
+            text = """
+                <!doctype html>
+                <html lang="en">
+                <head>
+                  <meta charset="utf-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1" />
+                  <title>HomeBoard</title>
+                  <style>
+                    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+                    .card { background: #1e293b; padding: 2rem; border-radius: 12px; max-width: 480px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+                    h1 { margin-top: 0; }
+                    code { background: #0f172a; padding: 0.2rem 0.4rem; border-radius: 4px; }
+                  </style>
+                </head>
+                <body>
+                  <div class="card">
+                    <h1>HomeBoard Server Running</h1>
+                    <p>Embedded Ktor server is online on port <code>${config.port}</code>.</p>
+                    <p>Web UI assets are not bundled yet. Build <code>web/</code> and copy to Android assets.</p>
+                    <p>Health check: <code>/api/v1/health</code></p>
+                  </div>
+                </body>
+                </html>
+            """.trimIndent(),
+            contentType = ContentType.Text.Html,
+        )
+    }
+}
+
+private suspend fun ApplicationCall.validateSameOrigin(): Boolean {
+    val origin = request.header(HttpHeaders.Origin) ?: return true
+    val expectedHost = request.header(HttpHeaders.Host)
+        ?: request.origin.let { o ->
+            if (o.serverPort == 80 || o.serverPort == 443) o.serverHost else "${o.serverHost}:${o.serverPort}"
+        }
+    val originHostPort = runCatching {
+        val uri = URI(origin)
+        if (uri.port != -1) "${uri.host}:${uri.port}" else uri.host
+    }.getOrNull()
+    if (originHostPort == null || !originHostPort.equals(expectedHost, ignoreCase = true)) {
+        respondApiError(HttpStatusCode.Forbidden, "INVALID_ORIGIN", "Cross-origin requests are not allowed.")
+        return false
+    }
+    return true
+}
+
+private suspend fun ApplicationCall.requireAuthenticated(authService: AuthService): AuthContext? {
+    val token = request.cookies[SESSION_COOKIE_NAME]
+    val auth = authService.authenticateSession(token)
+    if (auth == null) {
+        respondApiError(HttpStatusCode.Unauthorized, "UNAUTHORIZED", "Authentication is required.")
+        return null
+    }
+    return auth
+}
+
+private suspend fun ApplicationCall.requireAuthenticatedMutation(authService: AuthService): AuthContext? {
+    if (!validateSameOrigin()) return null
+    val auth = requireAuthenticated(authService) ?: return null
+    val csrfHeader = request.header(CSRF_HEADER_NAME)
+    if (csrfHeader == null || csrfHeader != auth.session.csrfToken) {
+        respondApiError(HttpStatusCode.Forbidden, "INVALID_CSRF_TOKEN", "Missing or invalid CSRF token.")
+        return null
+    }
+    return auth
+}
+
+private fun ApplicationCall.setSessionCookie(rawToken: String) {
+    response.cookies.append(
+        Cookie(
+            name = SESSION_COOKIE_NAME,
+            value = rawToken,
+            httpOnly = true,
+            path = "/",
+            maxAge = (AuthService.SESSION_TTL_MS / 1000L).toInt(),
+            extensions = mapOf("SameSite" to "Lax"),
+        ),
+    )
+}
+
+private fun ApplicationCall.clearSessionCookie() {
+    response.cookies.append(
+        Cookie(
+            name = SESSION_COOKIE_NAME,
+            value = "",
+            httpOnly = true,
+            path = "/",
+            maxAge = 0,
+            extensions = mapOf("SameSite" to "Lax"),
+        ),
+    )
+}
+
+private suspend fun ApplicationCall.respondApiError(status: HttpStatusCode, code: String, message: String) {
+    respond(status, ApiErrorResponse(error = ApiErrorBody(code = code, message = message)))
+}
+
+private suspend fun ApplicationCall.respondServiceError(error: ServiceResult.Error) {
+    respondApiError(HttpStatusCode.fromValue(error.httpStatus), error.code, error.message)
+}
+
+private fun IssuedSession.toResponse(): AuthSessionResponse = context.toResponse()
+
+private fun AuthContext.toResponse(): AuthSessionResponse = AuthSessionResponse(
+    family = FamilyDto(id = family.id, name = family.name, timezone = family.timezone),
+    member = MemberDto(
+        id = member.id,
+        email = member.email,
+        displayName = member.displayName,
+        role = member.role.name,
+    ),
+    device = device.toDto(currentDeviceId = device.id),
+    csrfToken = session.csrfToken,
+)
+
+private fun BrowserDeviceRecord.toDto(currentDeviceId: String): DeviceDto = DeviceDto(
+    id = id,
+    name = name,
+    memberId = memberId,
+    userAgent = userAgent,
+    createdAtEpochMs = createdAtEpochMs,
+    lastSeenAtEpochMs = lastSeenAtEpochMs,
+    isCurrent = id == currentDeviceId,
+)

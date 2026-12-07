@@ -1,0 +1,49 @@
+# Gradle / Android / Kotlin
+.gradle/
+.kotlin/
+.cxx/
+**/build/
+android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+*.salive
+*.hprof
+key.properties
+
+# Local databases / logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Node / Web
+web/node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+npm-debug.log*
+android/app/src/main/assets/web/
+
+# Secrets / Env
+.env
+.env.local
+*.local
+gravity.md
+
+# TEMP
+readme.md
