@@ -11,6 +11,7 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     private val invitations = LinkedHashMap<String, InvitationRecord>()
     private val calendars = LinkedHashMap<String, CalendarRecord>()
     private val calendarShares = LinkedHashMap<Pair<String, String>, CalendarShareRecord>()
+    private val events = LinkedHashMap<String, EventRecord>()
     private val auditLogs = mutableListOf<AuditLogRecord>()
 
     override fun getFamily(): FamilyRecord? = synchronized(lock) { family }
@@ -198,6 +199,7 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
     override fun deleteCalendar(calendarId: String): Boolean = synchronized(lock) {
         val removed = calendars.remove(calendarId) ?: return false
         calendarShares.entries.removeIf { it.key.first == removed.id }
+        events.entries.removeIf { it.value.calendarId == removed.id }
         true
     }
 
@@ -230,6 +232,41 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
 
     override fun deleteCalendarShare(calendarId: String, memberId: String): Boolean = synchronized(lock) {
         calendarShares.remove(calendarId to memberId) != null
+    }
+
+    override fun createEvent(event: EventRecord) = synchronized(lock) {
+        events[event.id] = event
+    }
+
+    override fun findEventById(eventId: String): EventRecord? = synchronized(lock) {
+        events[eventId]?.takeUnless { it.isDeleted }
+    }
+
+    override fun listEventsForCalendars(calendarIds: Set<String>): List<EventRecord> = synchronized(lock) {
+        if (calendarIds.isEmpty()) return emptyList()
+        events.values
+            .filter { !it.isDeleted && it.calendarId in calendarIds }
+            .sortedBy { it.startAtEpochMs }
+    }
+
+    override fun updateEventWithVersion(event: EventRecord, expectedVersion: Int): EventRecord? = synchronized(lock) {
+        val existing = events[event.id] ?: return null
+        if (existing.isDeleted || existing.version != expectedVersion) return null
+        val updated = event.copy(version = expectedVersion + 1)
+        events[event.id] = updated
+        updated
+    }
+
+    override fun softDeleteEvent(eventId: String, editorMemberId: String, nowEpochMs: Long): Boolean = synchronized(lock) {
+        val existing = events[eventId] ?: return false
+        if (existing.isDeleted) return false
+        events[eventId] = existing.copy(
+            isDeleted = true,
+            lastEditorMemberId = editorMemberId,
+            version = existing.version + 1,
+            updatedAtEpochMs = nowEpochMs,
+        )
+        true
     }
 
     override fun createDevice(device: BrowserDeviceRecord) = synchronized(lock) {
@@ -321,5 +358,12 @@ class InMemoryHomeBoardRepository : HomeBoardRepository {
         synchronized(lock) {
             auditLogs.add(entry)
         }
+    }
+
+    override fun listAuditLogs(familyId: String, limit: Int): List<AuditLogRecord> = synchronized(lock) {
+        auditLogs
+            .filter { it.familyId == familyId }
+            .sortedByDescending { it.createdAtEpochMs }
+            .take(limit.coerceIn(1, 200))
     }
 }

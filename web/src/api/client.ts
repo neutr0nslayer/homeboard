@@ -60,6 +60,39 @@ export interface CalendarShareDto {
   updatedAtEpochMs: number;
 }
 
+export interface EventDto {
+  id: string;
+  calendarId: string;
+  title: string;
+  description: string;
+  location: string;
+  startAtEpochMs: number;
+  endAtEpochMs: number;
+  occurrenceStartEpochMs: number;
+  occurrenceEndEpochMs: number;
+  isRecurringInstance: boolean;
+  allDay: boolean;
+  timezone: string;
+  colorOverride?: string | null;
+  recurrenceRule?: string | null;
+  attendeeMemberIds: string[];
+  reminderMinutes: number[];
+  sourceType: string;
+  creatorMemberId: string;
+  lastEditorMemberId: string;
+  version: number;
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface AuditLogDto {
+  id: string;
+  actorMemberId?: string | null;
+  action: string;
+  details: string;
+  createdAtEpochMs: number;
+}
+
 export interface DeviceDto {
   id: string;
   name: string;
@@ -289,4 +322,75 @@ export const api = {
         method: 'DELETE',
       },
     ),
+
+  // Milestone 4: Events & Audit Log
+  listEvents: (fromEpochMs: number, toEpochMs: number, calendarId?: string) => {
+    const params = new URLSearchParams({
+      from: String(fromEpochMs),
+      to: String(toEpochMs),
+    });
+    if (calendarId) params.set('calendarId', calendarId);
+    return request<{ events: EventDto[] }>(`/api/v1/events?${params.toString()}`);
+  },
+
+  createEvent: (
+    calendarId: string,
+    payload: {
+      title: string;
+      description?: string;
+      location?: string;
+      startAtEpochMs: number;
+      endAtEpochMs: number;
+      allDay?: boolean;
+      timezone?: string;
+      colorOverride?: string;
+      recurrenceRule?: string;
+      attendeeMemberIds?: string[];
+      reminderMinutes?: number[];
+    },
+  ) =>
+    request<EventDto>(`/api/v1/calendars/${encodeURIComponent(calendarId)}/events`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateEvent: (
+    eventId: string,
+    payload: {
+      expectedVersion: number;
+      title?: string;
+      description?: string;
+      location?: string;
+      startAtEpochMs?: number;
+      endAtEpochMs?: number;
+      allDay?: boolean;
+      timezone?: string;
+      colorOverride?: string;
+      recurrenceRule?: string;
+      scope?: 'SERIES' | 'OCCURRENCE';
+      occurrenceStartEpochMs?: number;
+    },
+  ) =>
+    request<EventDto>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteEvent: (
+    eventId: string,
+    scope: 'SERIES' | 'OCCURRENCE' = 'SERIES',
+    occurrenceStartEpochMs?: number,
+  ) => {
+    const params = new URLSearchParams({ scope });
+    if (occurrenceStartEpochMs !== undefined) {
+      params.set('occurrenceStart', String(occurrenceStartEpochMs));
+    }
+    return request<{ ok: boolean }>(
+      `/api/v1/events/${encodeURIComponent(eventId)}?${params.toString()}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  listAuditLogs: (limit = 50) =>
+    request<{ logs: AuditLogDto[] }>(`/api/v1/audit-log?limit=${limit}`),
 };

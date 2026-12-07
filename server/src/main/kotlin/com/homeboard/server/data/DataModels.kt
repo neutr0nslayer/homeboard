@@ -118,3 +118,27 @@ data class CalendarShareRecord(
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
 )
+
+data class EventRecord(
+    val id: String,
+    val calendarId: String,
+    val title: String,
+    val description: String = "",
+    val location: String = "",
+    val startAtEpochMs: Long,
+    val endAtEpochMs: Long,
+    val allDay: Boolean = false,
+    val timezone: String = "UTC",
+    val colorOverride: String? = null,
+    val recurrenceRule: String? = null,
+    val excludedOccurrenceStarts: List<Long> = emptyList(),
+    val attendeeMemberIds: List<String> = emptyList(),
+    val reminderMinutes: List<Int> = emptyList(),
+    val sourceType: String = "NATIVE",
+    val creatorMemberId: String,
+    val lastEditorMemberId: String,
+    val version: Int = 1,
+    val isDeleted: Boolean = false,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)

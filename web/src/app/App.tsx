@@ -13,9 +13,10 @@ import {
   ServerInfo,
   setCsrfToken,
 } from '../api/client';
+import { CalendarScheduleView } from '../calendar/CalendarScheduleView';
 
 type AuthTab = 'pair' | 'login' | 'invite';
-type DashboardTab = 'calendars' | 'family' | 'devices';
+type DashboardTab = 'schedule' | 'calendars' | 'family' | 'devices';
 
 const ALL_PERMISSIONS = [
   'READ',
@@ -41,7 +42,7 @@ export function App() {
   const [authTab, setAuthTab] = useState<AuthTab>(() =>
     window.location.pathname.startsWith('/pair') ? 'pair' : 'login',
   );
-  const [dashboardTab, setDashboardTab] = useState<DashboardTab>('calendars');
+  const [dashboardTab, setDashboardTab] = useState<DashboardTab>('schedule');
 
   // Setup & auth forms
   const [familyName, setFamilyName] = useState('Our Family');
@@ -762,6 +763,13 @@ export function App() {
           <div className="tabs">
             <button
               type="button"
+              className={`tab ${dashboardTab === 'schedule' ? 'active' : ''}`}
+              onClick={() => setDashboardTab('schedule')}
+            >
+              Schedule
+            </button>
+            <button
+              type="button"
               className={`tab ${dashboardTab === 'calendars' ? 'active' : ''}`}
               onClick={() => setDashboardTab('calendars')}
             >
@@ -782,6 +790,16 @@ export function App() {
               Devices &amp; Pairing ({devices.length})
             </button>
           </div>
+
+          {dashboardTab === 'schedule' && (
+            <CalendarScheduleView
+              calendars={calendars}
+              currentMemberId={session.member.id}
+              defaultTimezone={session.family.timezone}
+              onError={setError}
+              onNotice={setNotice}
+            />
+          )}
 
           {dashboardTab === 'calendars' && (
             <>
