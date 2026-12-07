@@ -15,9 +15,10 @@ import {
   setCsrfToken,
 } from '../api/client';
 import { CalendarScheduleView } from '../calendar/CalendarScheduleView';
+import { WallDashboardPage } from '../pages/WallDashboardPage';
 
 type AuthTab = 'pair' | 'login' | 'invite';
-type DashboardTab = 'schedule' | 'calendars' | 'family' | 'devices';
+type DashboardTab = 'wall' | 'schedule' | 'calendars' | 'family' | 'devices';
 
 const ALL_PERMISSIONS = [
   'READ',
@@ -451,11 +452,11 @@ export function App() {
     }
   }
 
-  async function handleGenerateCode() {
+  async function handleGenerateCode(displayOnly = false) {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.generatePairingCode();
+      const res = await api.generatePairingCode(displayOnly);
       setGeneratedCode(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to generate pairing code.');
@@ -852,7 +853,17 @@ export function App() {
             >
               Devices &amp; Pairing ({devices.length})
             </button>
+            <button
+              className={`tab ${dashboardTab === 'wall' ? 'active' : ''}`}
+              onClick={() => setDashboardTab('wall')}
+            >
+              Wall Display
+            </button>
           </div>
+
+          {dashboardTab === 'wall' && (
+            <WallDashboardPage session={session} calendars={calendars} />
+          )}
 
           {dashboardTab === 'schedule' && (
             <CalendarScheduleView
@@ -1313,10 +1324,13 @@ export function App() {
                 <p className="muted">
                   Signed in on <strong>{session.device.name}</strong> · Timezone: {session.family.timezone}
                 </p>
-                {isOwnerOrAdmin && (
+                {isOwnerOrAdmin && !session.displayOnly && (
                   <div className="row" style={{ marginTop: '1rem' }}>
-                    <button className="btn" onClick={handleGenerateCode} disabled={busy}>
+                    <button className="btn" onClick={() => handleGenerateCode(false)} disabled={busy}>
                       Generate 3-Minute Pairing Code
+                    </button>
+                    <button className="btn" onClick={() => handleGenerateCode(true)} disabled={busy}>
+                      Generate Display-Only Code (Read-Only)
                     </button>
                     {isOwner && (
                       <button className="btn btn-danger" onClick={handleRevokeAll} disabled={busy}>

@@ -34,6 +34,7 @@ data class GeneratedPairingCode(
     val code: String,
     val expiresAtEpochMs: Long,
     val expiresInSeconds: Long,
+    val displayOnly: Boolean = false,
 )
 
 class AuthService(
@@ -109,7 +110,10 @@ class AuthService(
         return ServiceResult.Ok(issued)
     }
 
-    fun generatePairingCode(createdByMemberId: String? = null): ServiceResult<GeneratedPairingCode> {
+    fun generatePairingCode(
+        createdByMemberId: String? = null,
+        displayOnly: Boolean = false,
+    ): ServiceResult<GeneratedPairingCode> {
         val family = repository.getFamily()
             ?: return ServiceResult.Error(409, "NOT_INITIALIZED", "Complete first-run setup before generating pairing codes.")
 
@@ -123,14 +127,22 @@ class AuthService(
             createdByMemberId = createdByMemberId,
             createdAtEpochMs = now,
             expiresAtEpochMs = expiresAt,
+            displayOnly = displayOnly,
         )
         repository.createPairingCode(record)
-        audit(family.id, createdByMemberId, "pairing.code_generated", "Single-use pairing code generated", now)
+        audit(
+            family.id,
+            createdByMemberId,
+            "pairing.code_generated",
+            if (displayOnly) "Single-use read-only display pairing code generated" else "Single-use pairing code generated",
+            now,
+        )
         return ServiceResult.Ok(
             GeneratedPairingCode(
                 code = rawCode,
                 expiresAtEpochMs = expiresAt,
                 expiresInSeconds = PAIRING_CODE_TTL_MS / 1000L,
+                displayOnly = displayOnly,
             ),
         )
     }
@@ -184,10 +196,11 @@ class AuthService(
         val issued = issueSessionForMember(
             family = family,
             member = member,
-            deviceName = deviceName.trim().ifBlank { "Paired Browser" }.take(80),
+            deviceName = deviceName.trim().ifBlank { if (consumed.displayOnly) "Wall Display" else "Paired Browser" }.take(80),
             userAgent = userAgent,
             now = now,
             presetDeviceId = deviceId,
+            displayOnly = consumed.displayOnly,
         )
         audit(family.id, member.id, "pairing.claimed", "Paired browser device ${issued.context.device.name}", now)
         return ServiceResult.Ok(issued)
@@ -316,6 +329,7 @@ class AuthService(
         userAgent: String,
         now: Long,
         presetDeviceId: String? = null,
+        displayOnly: Boolean = false,
     ): IssuedSession {
         val device = BrowserDeviceRecord(
             id = presetDeviceId ?: UUID.randomUUID().toString(),
@@ -325,10 +339,12 @@ class AuthService(
             userAgent = userAgent.take(200),
             createdAtEpochMs = now,
             lastSeenAtEpochMs = now,
+            displayOnly = displayOnly,
         )
         repository.createDevice(device)
 
         val rawToken = CryptoUtils.generateSessionToken()
+        val ttl = if (displayOnly) DISPLAY_SESSION_TTL_MS else SESSION_TTL_MS
         val session = SessionRecord(
             id = UUID.randomUUID().toString(),
             tokenHash = CryptoUtils.sha256Hex(rawToken),
@@ -336,7 +352,8 @@ class AuthService(
             memberId = member.id,
             deviceId = device.id,
             createdAtEpochMs = now,
-            expiresAtEpochMs = now + SESSION_TTL_MS,
+            expiresAtEpochMs = now + ttl,
+            displayOnly = displayOnly,
         )
         repository.createSession(session)
 
@@ -367,5 +384,6 @@ class AuthService(
     companion object {
         const val PAIRING_CODE_TTL_MS = 3 * 60 * 1000L // 3 minutes
         const val SESSION_TTL_MS = 30L * 24 * 60 * 60 * 1000L // 30 days
+        const val DISPLAY_SESSION_TTL_MS = 365L * 24 * 60 * 60 * 1000L // 1 year for wall displays
     }
 }

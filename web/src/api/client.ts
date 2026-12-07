@@ -127,6 +127,7 @@ export interface DeviceDto {
   createdAtEpochMs: number;
   lastSeenAtEpochMs: number;
   isCurrent: boolean;
+  displayOnly?: boolean;
 }
 
 export interface AuthSession {
@@ -134,12 +135,56 @@ export interface AuthSession {
   member: MemberDto;
   device: DeviceDto;
   csrfToken: string;
+  displayOnly?: boolean;
 }
 
 export interface PairingCodeResponse {
   code: string;
   expiresAtEpochMs: number;
   expiresInSeconds: number;
+  displayOnly?: boolean;
+}
+
+export interface TaskDto {
+  id: string;
+  title: string;
+  completed: boolean;
+  dueDate?: string | null;
+  assignedMemberId?: string | null;
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface NoteDto {
+  id: string;
+  title: string;
+  content: string;
+  pinned: boolean;
+  color: string;
+  createdAtEpochMs: number;
+  updatedAtEpochMs: number;
+}
+
+export interface AppSettingsDto {
+  theme: 'DARK' | 'HIGH_CONTRAST';
+  clockFormat: '12H' | '24H';
+  weatherEnabled: boolean;
+  weatherLocationName: string;
+  weatherLatitude?: number | null;
+  weatherLongitude?: number | null;
+  weatherUnit: 'C' | 'F';
+  updatedAtEpochMs: number;
+}
+
+export interface WeatherDto {
+  status: 'OK' | 'OFFLINE' | 'DISABLED';
+  locationName: string;
+  temperature?: number | null;
+  unit: string;
+  weatherCode?: number | null;
+  condition?: string | null;
+  fetchedAtEpochMs?: number | null;
+  message?: string | null;
 }
 
 export class ApiError extends Error {
@@ -219,8 +264,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  generatePairingCode: () =>
-    request<PairingCodeResponse>('/api/v1/pairing/code', { method: 'POST' }),
+  generatePairingCode: (displayOnly = false) =>
+    request<PairingCodeResponse>('/api/v1/pairing/code', {
+      method: 'POST',
+      body: JSON.stringify({ displayOnly }),
+    }),
 
   me: () => request<AuthSession>('/api/v1/auth/me'),
 
@@ -446,4 +494,59 @@ export const api = {
     request<SyncRunDto>(`/api/v1/external-calendars/${encodeURIComponent(feedId)}/sync`, {
       method: 'POST',
     }),
+
+  // Milestone 6: Wall Dashboard (Tasks, Notes, Settings, Weather)
+  listTasks: () => request<{ tasks: TaskDto[] }>('/api/v1/tasks'),
+
+  createTask: (payload: { title: string; dueDate?: string | null; assignedMemberId?: string | null }) =>
+    request<TaskDto>('/api/v1/tasks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateTask: (
+    taskId: string,
+    payload: { title?: string; completed?: boolean; dueDate?: string | null; assignedMemberId?: string | null },
+  ) =>
+    request<TaskDto>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteTask: (taskId: string) =>
+    request<{ ok: boolean }>(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+    }),
+
+  listNotes: () => request<{ notes: NoteDto[] }>('/api/v1/notes'),
+
+  createNote: (payload: { title: string; content?: string; pinned?: boolean; color?: string }) =>
+    request<NoteDto>('/api/v1/notes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateNote: (
+    noteId: string,
+    payload: { title?: string; content?: string; pinned?: boolean; color?: string },
+  ) =>
+    request<NoteDto>(`/api/v1/notes/${encodeURIComponent(noteId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteNote: (noteId: string) =>
+    request<{ ok: boolean }>(`/api/v1/notes/${encodeURIComponent(noteId)}`, {
+      method: 'DELETE',
+    }),
+
+  getSettings: () => request<AppSettingsDto>('/api/v1/settings'),
+
+  updateSettings: (payload: Partial<Omit<AppSettingsDto, 'updatedAtEpochMs'>>) =>
+    request<AppSettingsDto>('/api/v1/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getWeather: () => request<WeatherDto>('/api/v1/weather'),
 };

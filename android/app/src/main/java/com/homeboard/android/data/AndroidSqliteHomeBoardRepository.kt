@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.homeboard.server.data.AppSettingsRecord
 import com.homeboard.server.data.AuditLogRecord
 import com.homeboard.server.data.BrowserDeviceRecord
 import com.homeboard.server.data.CalendarPermission
@@ -17,10 +18,12 @@ import com.homeboard.server.data.HomeBoardRepository
 import com.homeboard.server.data.InvitationRecord
 import com.homeboard.server.data.MemberRecord
 import com.homeboard.server.data.MemberRole
+import com.homeboard.server.data.NoteRecord
 import com.homeboard.server.data.PairingCodeRecord
 import com.homeboard.server.data.PasswordCredentialRecord
 import com.homeboard.server.data.SessionRecord
 import com.homeboard.server.data.SyncRunRecord
+import com.homeboard.server.data.TaskRecord
 
 class AndroidSqliteHomeBoardRepository(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION),
@@ -127,6 +130,61 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         createV2Tables(db)
         createV3Tables(db)
         createV4Tables(db)
+        createV5Tables(db)
+    }
+
+    private fun createV5Tables(db: SQLiteDatabase) {
+        runCatching { db.execSQL("ALTER TABLE browser_devices ADD COLUMN display_only INTEGER NOT NULL DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE sessions ADD COLUMN display_only INTEGER NOT NULL DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE pairing_codes ADD COLUMN display_only INTEGER NOT NULL DEFAULT 0") }
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY NOT NULL,
+                family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                completed INTEGER NOT NULL DEFAULT 0,
+                due_date TEXT,
+                assigned_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                created_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_family ON tasks(family_id, completed)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+                id TEXT PRIMARY KEY NOT NULL,
+                family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                color TEXT NOT NULL DEFAULT '#1e293b',
+                created_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                updated_by_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_family ON notes(family_id, pinned)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                family_id TEXT PRIMARY KEY NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+                theme TEXT NOT NULL DEFAULT 'DARK',
+                clock_format TEXT NOT NULL DEFAULT '12H',
+                weather_enabled INTEGER NOT NULL DEFAULT 0,
+                weather_location_name TEXT NOT NULL DEFAULT '',
+                weather_latitude REAL,
+                weather_longitude REAL,
+                weather_unit TEXT NOT NULL DEFAULT 'C',
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     private fun createV4Tables(db: SQLiteDatabase) {
@@ -294,6 +352,9 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         }
         if (oldVersion < 4) {
             createV4Tables(db)
+        }
+        if (oldVersion < 5) {
+            createV5Tables(db)
         }
     }
 
@@ -558,6 +619,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 put("expires_at", code.expiresAtEpochMs)
                 putNull("consumed_at")
                 putNull("consumed_by_device_id")
+                put("display_only", if (code.displayOnly) 1 else 0)
             },
         )
     }
@@ -571,7 +633,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
         db.beginTransaction()
         return try {
             val found = db.rawQuery(
-                "SELECT id, family_id, code_hash, created_by_member_id, created_at, expires_at FROM pairing_codes WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > ? LIMIT 1",
+                "SELECT id, family_id, code_hash, created_by_member_id, created_at, expires_at, display_only FROM pairing_codes WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > ? LIMIT 1",
                 arrayOf(codeHash, nowEpochMs.toString()),
             ).use { c ->
                 if (!c.moveToFirst()) {
@@ -586,6 +648,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                         expiresAtEpochMs = c.getLong(5),
                         consumedAtEpochMs = nowEpochMs,
                         consumedByDeviceId = deviceId,
+                        displayOnly = c.getInt(6) != 0,
                     )
                 }
             } ?: return null
@@ -620,13 +683,14 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 put("created_at", device.createdAtEpochMs)
                 put("last_seen_at", device.lastSeenAtEpochMs)
                 if (device.revokedAtEpochMs != null) put("revoked_at", device.revokedAtEpochMs) else putNull("revoked_at")
+                put("display_only", if (device.displayOnly) 1 else 0)
             },
         )
     }
 
     override fun findDeviceById(deviceId: String): BrowserDeviceRecord? {
         readableDatabase.rawQuery(
-            "SELECT id, family_id, member_id, name, user_agent, created_at, last_seen_at, revoked_at FROM browser_devices WHERE id = ? LIMIT 1",
+            "SELECT id, family_id, member_id, name, user_agent, created_at, last_seen_at, revoked_at, display_only FROM browser_devices WHERE id = ? LIMIT 1",
             arrayOf(deviceId),
         ).use { c ->
             if (!c.moveToFirst()) return null
@@ -639,6 +703,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 createdAtEpochMs = c.getLong(5),
                 lastSeenAtEpochMs = c.getLong(6),
                 revokedAtEpochMs = if (c.isNull(7)) null else c.getLong(7),
+                displayOnly = c.getInt(8) != 0,
             )
         }
     }
@@ -646,7 +711,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
     override fun listDevices(familyId: String): List<BrowserDeviceRecord> {
         val result = mutableListOf<BrowserDeviceRecord>()
         readableDatabase.rawQuery(
-            "SELECT id, family_id, member_id, name, user_agent, created_at, last_seen_at, revoked_at FROM browser_devices WHERE family_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC",
+            "SELECT id, family_id, member_id, name, user_agent, created_at, last_seen_at, revoked_at, display_only FROM browser_devices WHERE family_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC",
             arrayOf(familyId),
         ).use { c ->
             while (c.moveToNext()) {
@@ -660,6 +725,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                         createdAtEpochMs = c.getLong(5),
                         lastSeenAtEpochMs = c.getLong(6),
                         revokedAtEpochMs = if (c.isNull(7)) null else c.getLong(7),
+                        displayOnly = c.getInt(8) != 0,
                     ),
                 )
             }
@@ -726,13 +792,14 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 put("created_at", session.createdAtEpochMs)
                 put("expires_at", session.expiresAtEpochMs)
                 if (session.revokedAtEpochMs != null) put("revoked_at", session.revokedAtEpochMs) else putNull("revoked_at")
+                put("display_only", if (session.displayOnly) 1 else 0)
             },
         )
     }
 
     override fun findActiveSessionByTokenHash(tokenHash: String, nowEpochMs: Long): SessionRecord? {
         readableDatabase.rawQuery(
-            "SELECT id, token_hash, csrf_token, member_id, device_id, created_at, expires_at, revoked_at FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1",
+            "SELECT id, token_hash, csrf_token, member_id, device_id, created_at, expires_at, revoked_at, display_only FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1",
             arrayOf(tokenHash, nowEpochMs.toString()),
         ).use { c ->
             if (!c.moveToFirst()) return null
@@ -745,6 +812,7 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
                 createdAtEpochMs = c.getLong(5),
                 expiresAtEpochMs = c.getLong(6),
                 revokedAtEpochMs = if (c.isNull(7)) null else c.getLong(7),
+                displayOnly = c.getInt(8) != 0,
             )
         }
     }
@@ -1528,8 +1596,240 @@ class AndroidSqliteHomeBoardRepository(context: Context) :
             }
             .toSet()
 
+    override fun listTasks(familyId: String): List<TaskRecord> {
+        val result = mutableListOf<TaskRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, title, completed, due_date, assigned_member_id,
+                   created_by_member_id, created_at, updated_at
+            FROM tasks WHERE family_id = ?
+            ORDER BY completed ASC, COALESCE(due_date, '9999-12-31') ASC, created_at DESC
+            """.trimIndent(),
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    TaskRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        title = c.getString(2),
+                        completed = c.getInt(3) != 0,
+                        dueDate = if (c.isNull(4)) null else c.getString(4),
+                        assignedMemberId = if (c.isNull(5)) null else c.getString(5),
+                        createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                        createdAtEpochMs = c.getLong(7),
+                        updatedAtEpochMs = c.getLong(8),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun findTaskById(taskId: String): TaskRecord? {
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, title, completed, due_date, assigned_member_id,
+                   created_by_member_id, created_at, updated_at
+            FROM tasks WHERE id = ? LIMIT 1
+            """.trimIndent(),
+            arrayOf(taskId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return TaskRecord(
+                id = c.getString(0),
+                familyId = c.getString(1),
+                title = c.getString(2),
+                completed = c.getInt(3) != 0,
+                dueDate = if (c.isNull(4)) null else c.getString(4),
+                assignedMemberId = if (c.isNull(5)) null else c.getString(5),
+                createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                createdAtEpochMs = c.getLong(7),
+                updatedAtEpochMs = c.getLong(8),
+            )
+        }
+    }
+
+    override fun createTask(task: TaskRecord) {
+        writableDatabase.insertOrThrow(
+            "tasks",
+            null,
+            ContentValues().apply {
+                put("id", task.id)
+                put("family_id", task.familyId)
+                put("title", task.title)
+                put("completed", if (task.completed) 1 else 0)
+                put("due_date", task.dueDate)
+                put("assigned_member_id", task.assignedMemberId)
+                put("created_by_member_id", task.createdByMemberId)
+                put("created_at", task.createdAtEpochMs)
+                put("updated_at", task.updatedAtEpochMs)
+            },
+        )
+    }
+
+    override fun updateTask(task: TaskRecord): TaskRecord? {
+        val rows = writableDatabase.update(
+            "tasks",
+            ContentValues().apply {
+                put("title", task.title)
+                put("completed", if (task.completed) 1 else 0)
+                put("due_date", task.dueDate)
+                put("assigned_member_id", task.assignedMemberId)
+                put("updated_at", task.updatedAtEpochMs)
+            },
+            "id = ?",
+            arrayOf(task.id),
+        )
+        return if (rows > 0) task else null
+    }
+
+    override fun deleteTask(taskId: String): Boolean {
+        return writableDatabase.delete("tasks", "id = ?", arrayOf(taskId)) > 0
+    }
+
+    override fun listNotes(familyId: String): List<NoteRecord> {
+        val result = mutableListOf<NoteRecord>()
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, title, content, pinned, color,
+                   created_by_member_id, updated_by_member_id, created_at, updated_at
+            FROM notes WHERE family_id = ?
+            ORDER BY pinned DESC, updated_at DESC
+            """.trimIndent(),
+            arrayOf(familyId),
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    NoteRecord(
+                        id = c.getString(0),
+                        familyId = c.getString(1),
+                        title = c.getString(2),
+                        content = c.getString(3),
+                        pinned = c.getInt(4) != 0,
+                        color = c.getString(5),
+                        createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                        updatedByMemberId = if (c.isNull(7)) null else c.getString(7),
+                        createdAtEpochMs = c.getLong(8),
+                        updatedAtEpochMs = c.getLong(9),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    override fun findNoteById(noteId: String): NoteRecord? {
+        readableDatabase.rawQuery(
+            """
+            SELECT id, family_id, title, content, pinned, color,
+                   created_by_member_id, updated_by_member_id, created_at, updated_at
+            FROM notes WHERE id = ? LIMIT 1
+            """.trimIndent(),
+            arrayOf(noteId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return NoteRecord(
+                id = c.getString(0),
+                familyId = c.getString(1),
+                title = c.getString(2),
+                content = c.getString(3),
+                pinned = c.getInt(4) != 0,
+                color = c.getString(5),
+                createdByMemberId = if (c.isNull(6)) null else c.getString(6),
+                updatedByMemberId = if (c.isNull(7)) null else c.getString(7),
+                createdAtEpochMs = c.getLong(8),
+                updatedAtEpochMs = c.getLong(9),
+            )
+        }
+    }
+
+    override fun createNote(note: NoteRecord) {
+        writableDatabase.insertOrThrow(
+            "notes",
+            null,
+            ContentValues().apply {
+                put("id", note.id)
+                put("family_id", note.familyId)
+                put("title", note.title)
+                put("content", note.content)
+                put("pinned", if (note.pinned) 1 else 0)
+                put("color", note.color)
+                put("created_by_member_id", note.createdByMemberId)
+                put("updated_by_member_id", note.updatedByMemberId)
+                put("created_at", note.createdAtEpochMs)
+                put("updated_at", note.updatedAtEpochMs)
+            },
+        )
+    }
+
+    override fun updateNote(note: NoteRecord): NoteRecord? {
+        val rows = writableDatabase.update(
+            "notes",
+            ContentValues().apply {
+                put("title", note.title)
+                put("content", note.content)
+                put("pinned", if (note.pinned) 1 else 0)
+                put("color", note.color)
+                put("updated_by_member_id", note.updatedByMemberId)
+                put("updated_at", note.updatedAtEpochMs)
+            },
+            "id = ?",
+            arrayOf(note.id),
+        )
+        return if (rows > 0) note else null
+    }
+
+    override fun deleteNote(noteId: String): Boolean {
+        return writableDatabase.delete("notes", "id = ?", arrayOf(noteId)) > 0
+    }
+
+    override fun getAppSettings(familyId: String): AppSettingsRecord? {
+        readableDatabase.rawQuery(
+            """
+            SELECT family_id, theme, clock_format, weather_enabled, weather_location_name,
+                   weather_latitude, weather_longitude, weather_unit, updated_at
+            FROM app_settings WHERE family_id = ? LIMIT 1
+            """.trimIndent(),
+            arrayOf(familyId),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return AppSettingsRecord(
+                familyId = c.getString(0),
+                theme = c.getString(1),
+                clockFormat = c.getString(2),
+                weatherEnabled = c.getInt(3) != 0,
+                weatherLocationName = c.getString(4),
+                weatherLatitude = if (c.isNull(5)) null else c.getDouble(5),
+                weatherLongitude = if (c.isNull(6)) null else c.getDouble(6),
+                weatherUnit = c.getString(7),
+                updatedAtEpochMs = c.getLong(8),
+            )
+        }
+    }
+
+    override fun upsertAppSettings(settings: AppSettingsRecord): AppSettingsRecord {
+        writableDatabase.insertWithOnConflict(
+            "app_settings",
+            null,
+            ContentValues().apply {
+                put("family_id", settings.familyId)
+                put("theme", settings.theme)
+                put("clock_format", settings.clockFormat)
+                put("weather_enabled", if (settings.weatherEnabled) 1 else 0)
+                put("weather_location_name", settings.weatherLocationName)
+                if (settings.weatherLatitude != null) put("weather_latitude", settings.weatherLatitude) else putNull("weather_latitude")
+                if (settings.weatherLongitude != null) put("weather_longitude", settings.weatherLongitude) else putNull("weather_longitude")
+                put("weather_unit", settings.weatherUnit)
+                put("updated_at", settings.updatedAtEpochMs)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+        return settings
+    }
+
     companion object {
         private const val DATABASE_NAME = "homeboard.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
     }
 }

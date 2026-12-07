@@ -213,3 +213,12 @@ body {
   color: var(--muted);
   font-size: 0.875rem;
 }
+
+/* Android TV / D-pad keyboard focus visibility */
+button:focus-visible,
+[tabindex="0"]:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #facc15;
+  outline-offset: 2px;
+}

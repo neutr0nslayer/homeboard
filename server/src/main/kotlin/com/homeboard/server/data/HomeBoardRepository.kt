@@ -85,4 +85,19 @@ interface HomeBoardRepository {
 
     fun appendAuditLog(entry: AuditLogRecord)
     fun listAuditLogs(familyId: String, limit: Int = 50): List<AuditLogRecord>
+
+    fun listTasks(familyId: String): List<TaskRecord>
+    fun findTaskById(taskId: String): TaskRecord?
+    fun createTask(task: TaskRecord)
+    fun updateTask(task: TaskRecord): TaskRecord?
+    fun deleteTask(taskId: String): Boolean
+
+    fun listNotes(familyId: String): List<NoteRecord>
+    fun findNoteById(noteId: String): NoteRecord?
+    fun createNote(note: NoteRecord)
+    fun updateNote(note: NoteRecord): NoteRecord?
+    fun deleteNote(noteId: String): Boolean
+
+    fun getAppSettings(familyId: String): AppSettingsRecord?
+    fun upsertAppSettings(settings: AppSettingsRecord): AppSettingsRecord
 }
