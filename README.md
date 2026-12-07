@@ -41,6 +41,7 @@ HomeBoard is a self-hosted, local-first family calendar and wall-display dashboa
   - Manual and scheduled background sync with conditional HTTP (`ETag`/`Last-Modified`), SSRF/redirect/size/timeout protections, event de-duplication, and read-only UI badges.
 - **Wall Dashboard & Display Mode**:
   - Landscape-first large-screen layout with a live 12h/24h clock and date, month calendar, upcoming agenda, family tasks, pinned notes, and optional Open-Meteo weather with graceful offline fallback.
+  - Built-in fullscreen **Open Wall Dashboard** mode inside the Android host app and an Android TV / tablet **Screen Saver (`DreamService`)** to display HomeBoard instead of the default idle slideshow.
   - Fullscreen mode, Dark and High-Contrast themes, Android TV D-pad/arrow-key focus navigation, and long-lived read-only display-device pairing (`displayOnly`).
 - **Owner-Only Backup & Restore**:
   - JSON backup export (`GET /api/v1/backup/export`) and idempotent restore (`POST /api/v1/backup/restore`) for calendars, native events, tasks, notes, and settings—intentionally excluding password hashes, session tokens, pairing codes, and private iCal URLs.

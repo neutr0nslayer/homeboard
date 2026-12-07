@@ -20,6 +20,22 @@ HomeBoard is designed to run on both Android tablets and Android TV devices with
    ```
 3. Launch **HomeBoard** from the TV app drawer and start the embedded server.
 
+## In-App Wall Dashboard & Android TV Screen Saver (Idle Mode)
+
+HomeBoard includes both an in-app fullscreen dashboard and an Android **Screen Saver (`DreamService`)** so your TV or tablet can display HomeBoard instead of the default idle slideshow:
+
+1. **Open the Dashboard Directly Inside HomeBoard:**
+   - Start the embedded server in the HomeBoard Android app, then tap **Open Wall Dashboard**.
+   - Pair this built-in view once (using a standard or **Display-Only** pairing code). Its session cookie is stored locally in Android's WebView cookie store.
+2. **Use HomeBoard as Your Android TV / Tablet Screen Saver:**
+   - Because `HomeBoardDreamService` shares the same WebView cookie store, pairing once in **Open Wall Dashboard** automatically authenticates the screensaver.
+   - **On Android TV:** Go to **Settings -> Device Preferences -> Screen saver -> Screen saver** and select **HomeBoard**.
+   - **On Google TV** (where third-party screensavers are hidden from the Settings UI), set it once over ADB:
+     ```bash
+     adb shell settings put secure screensaver_components com.homeboard.android/.dream.HomeBoardDreamService
+     ```
+   - *Note:* The screensaver replaces the **idle slideshow / Ambient Mode** while the TV is awake. When the TV is powered completely off (deep standby / display off), no app can draw on the screen.
+
 ## Wall Display & D-Pad Navigation
 
 - In the HomeBoard web UI, open the **Wall Display** tab and click **Fullscreen** for a clean landscape wall-display view.

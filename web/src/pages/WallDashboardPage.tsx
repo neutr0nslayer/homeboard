@@ -44,6 +44,24 @@ export function WallDashboardPage({ session, calendars }: WallDashboardPageProps
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newNoteTitle, setNewNoteTitle] = useState('');
   const [newNoteContent, setNewNoteContent] = useState('');
+  const [showTasks, setShowTasks] = useState<boolean>(() => localStorage.getItem('homeboard_show_tasks') !== 'false');
+  const [showNotes, setShowNotes] = useState<boolean>(() => localStorage.getItem('homeboard_show_notes') !== 'false');
+
+  const toggleShowTasks = () => {
+    setShowTasks((prev) => {
+      const next = !prev;
+      localStorage.setItem('homeboard_show_tasks', String(next));
+      return next;
+    });
+  };
+
+  const toggleShowNotes = () => {
+    setShowNotes((prev) => {
+      const next = !prev;
+      localStorage.setItem('homeboard_show_notes', String(next));
+      return next;
+    });
+  };
 
   // Settings form state
   const [weatherEnabledInput, setWeatherEnabledInput] = useState(false);
@@ -408,6 +426,38 @@ export function WallDashboardPage({ session, calendars }: WallDashboardPageProps
         <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
           <button
             type="button"
+            onClick={toggleShowTasks}
+            style={{
+              padding: '0.75rem 1.1rem',
+              fontSize: '0.95rem',
+              fontWeight: 700,
+              borderRadius: 10,
+              border: `2px solid ${borderColor}`,
+              background: cardBg,
+              color: textColor,
+              cursor: 'pointer',
+            }}
+          >
+            {showTasks ? 'Hide Tasks' : 'Show Tasks'}
+          </button>
+          <button
+            type="button"
+            onClick={toggleShowNotes}
+            style={{
+              padding: '0.75rem 1.1rem',
+              fontSize: '0.95rem',
+              fontWeight: 700,
+              borderRadius: 10,
+              border: `2px solid ${borderColor}`,
+              background: cardBg,
+              color: textColor,
+              cursor: 'pointer',
+            }}
+          >
+            {showNotes ? 'Hide Notes' : 'Show Notes'}
+          </button>
+          <button
+            type="button"
             onClick={toggleTheme}
             style={{
               padding: '0.75rem 1.1rem',
@@ -700,19 +750,29 @@ export function WallDashboardPage({ session, calendars }: WallDashboardPageProps
             </div>
           )}
         </section>
+      </div>
 
-        {/* Column 3: Tasks, Notes, and Reserved Smart-Home Area */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {/* Side-by-side Family Tasks & Family Notes (collapsible) */}
+      {(showTasks || showNotes) && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: showTasks && showNotes ? 'repeat(auto-fit, minmax(320px, 1fr))' : '1fr',
+            gap: '1.25rem',
+            marginTop: '1.25rem',
+          }}
+        >
           {/* Tasks */}
-          <section
-            style={{
-              background: cardBg,
-              border: `1px solid ${borderColor}`,
-              borderRadius: 12,
-              padding: '1rem',
-            }}
-          >
-            <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.25rem' }}>Family Tasks</h2>
+          {showTasks && (
+            <section
+              style={{
+                background: cardBg,
+                border: `1px solid ${borderColor}`,
+                borderRadius: 12,
+                padding: '1rem',
+              }}
+            >
+              <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.25rem' }}>Family Tasks</h2>
             {!isReadOnly && (
               <form onSubmit={handleAddTask} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem' }}>
                 <input
@@ -792,18 +852,20 @@ export function WallDashboardPage({ session, calendars }: WallDashboardPageProps
                 ))}
               </div>
             )}
-          </section>
+            </section>
+          )}
 
           {/* Notes */}
-          <section
-            style={{
-              background: cardBg,
-              border: `1px solid ${borderColor}`,
-              borderRadius: 12,
-              padding: '1rem',
-            }}
-          >
-            <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.25rem' }}>Family Notes</h2>
+          {showNotes && (
+            <section
+              style={{
+                background: cardBg,
+                border: `1px solid ${borderColor}`,
+                borderRadius: 12,
+                padding: '1rem',
+              }}
+            >
+              <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.25rem' }}>Family Notes</h2>
             {!isReadOnly && (
               <form
                 onSubmit={handleAddNote}
@@ -903,24 +965,10 @@ export function WallDashboardPage({ session, calendars }: WallDashboardPageProps
                 ))}
               </div>
             )}
-          </section>
-
-          {/* Reserved Smart-Home Widget Area */}
-          <section
-            style={{
-              background: cardBg,
-              border: `1px dashed ${borderColor}`,
-              borderRadius: 12,
-              padding: '0.9rem 1rem',
-            }}
-          >
-            <div style={{ fontWeight: 700, fontSize: '1rem' }}>Smart-Home Area</div>
-            <div style={{ fontSize: '0.88rem', color: mutedColor, marginTop: 4 }}>
-              Reserved for future local smart-home integrations. No external cloud devices are configured.
-            </div>
-          </section>
+            </section>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

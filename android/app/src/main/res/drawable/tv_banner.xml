@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Dark slate background -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0 h320 v180 h-320 z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M0,0 L320,0 L320,100 Q160,125 0,100 Z" />
+
+    <!-- Centered HomeBoard emblem -->
+    <path
+        android:pathData="M126,74 L160,46 L194,74"
+        android:strokeWidth="6"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M134,74 L186,74 C188.8,74 191,76.2 191,79 L191,125 C191,127.8 188.8,130 186,130 L134,130 C131.2,130 129,127.8 129,125 L129,79 C129,76.2 131.2,74 134,74 Z" />
+
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M134,74 L186,74 C188.8,74 191,76.2 191,79 L191,89 L129,89 L129,79 C129,76.2 131.2,74 134,74 Z" />
+
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M137,96 h12 v9 h-12 z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M154,96 h12 v9 h-12 z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M171,96 h12 v9 h-12 z" />
+
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M137,111 h12 v9 h-12 z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M154,111 h12 v9 h-12 z" />
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M171,111 h12 v9 h-12 z" />
+</vector>
